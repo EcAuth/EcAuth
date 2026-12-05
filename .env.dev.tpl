@@ -3,11 +3,20 @@
 #   例: op run --env-file=.env.dev.tpl -- docker compose -p ec-auth up -d --build
 #
 # op run はシークレットをサブプロセスの環境変数としてのみ注入し、平文 .env を生成しない。
-# GITHUB_USERNAME / GITHUB_TOKEN は 1Password Environments 経由で shell に設定済みのため
-# このテンプレートには含めない（env-file > shell の precedence により shell 値が通過する）。
+# GITHUB_USERNAME は 1Password Environments 経由で shell に設定済みのため含めない
+# （env-file に無い変数は shell 値がそのまま通過する）。
 #
 # EcAuth DB: Docker 内（固定値）
 # MockIdP: Azure dev 環境（1Password から取得）
+
+# =============================================================================
+# GitHub Packages (NuGet restore 用ビルド引数)
+# =============================================================================
+# IdentityProvider の Docker ビルドが EcAuth.IdpUtilities を GitHub Packages から取得する。
+# shell の GITHUB_TOKEN（gh 用の普段使いの PAT）は packages のスコープを持たないので、
+# read:packages だけの classic PAT で上書きする（env-file > shell の precedence）。
+# GitHub Packages は fine-grained PAT に非対応のため classic PAT。
+GITHUB_TOKEN=op://EcAuth/1password-read-packages-pat/credential
 
 # =============================================================================
 # Database Configuration (Docker 内)
