@@ -7,7 +7,7 @@
 # （env-file に無い変数は shell 値がそのまま通過する）。
 #
 # EcAuth DB: Docker 内（固定値）
-# MockIdP: Azure dev 環境（1Password から取得）
+# MockIdP: Cloudflare Workers dev 環境（1Password から取得）
 
 # =============================================================================
 # GitHub Packages (NuGet restore 用ビルド引数)
@@ -40,7 +40,7 @@ DEFAULT_CLIENT_SECRET=client_secret
 DEFAULT_APP_NAME=app_name
 
 # =============================================================================
-# Azure MockIdP (dev organization) Settings
+# MockIdP (dev organization) Settings
 # =============================================================================
 MOCK_IDP_BASE_URL=op://EcAuth/mockidp-dev/base_url
 
@@ -51,14 +51,14 @@ MOCK_IDP_DEFAULT_CLIENT_NAME=MockClient
 MOCK_IDP_DEFAULT_USER_EMAIL=op://EcAuth/mockidp-dev/default_user_email
 MOCK_IDP_DEFAULT_USER_PASSWORD=op://EcAuth/mockidp-dev/default_user_password
 
-# Federate クライアント設定（EcAuth -> Azure MockIdP 連携用）
+# Federate クライアント設定（EcAuth -> MockIdP 連携用）
 MOCK_IDP_FEDERATE_CLIENT_ID=op://EcAuth/mockidp-dev/federate_client_id
 MOCK_IDP_FEDERATE_CLIENT_SECRET=op://EcAuth/mockidp-dev/federate_client_secret
 MOCK_IDP_FEDERATE_CLIENT_NAME=FederateClient
 MOCK_IDP_FEDERATE_USER_EMAIL=federate@example.jp
 
 # =============================================================================
-# Federate OAuth2 Settings (EcAuth -> Azure MockIdP)
+# Federate OAuth2 Settings (EcAuth -> MockIdP)
 # =============================================================================
 FEDERATE_OAUTH2_APP_NAME=federate-oauth2
 FEDERATE_OAUTH2_CLIENT_ID=op://EcAuth/mockidp-dev/federate_client_id
@@ -188,9 +188,9 @@ DEV_B2B_REDIRECT_URI=https://localhost:8081/admin/ecauth/callback
 DEV_B2B_ALLOWED_RP_IDS=localhost
 
 # =============================================================================
-# E2E Test Settings (ローカル Docker + Azure dev MockIdP)
+# E2E Test Settings (ローカル Docker + MockIdP (Workers dev))
 # =============================================================================
-# EcAuth 自身のエンドポイント（HTTPS 8081）。外部 IdP userinfo は Azure dev MockIdP を参照。
+# EcAuth 自身のエンドポイント（HTTPS 8081）。外部 IdP userinfo は MockIdP (Workers dev) を参照。
 E2E_AUTHORIZATION_ENDPOINT=https://localhost:8081/v1/authorization
 E2E_TOKEN_ENDPOINT=https://localhost:8081/v1/token
 E2E_USERINFO_ENDPOINT=op://EcAuth/mockidp-dev/userinfo_endpoint

@@ -8,7 +8,7 @@
 #   op run --env-file=.env.prod.tpl -- bash -c 'ConnectionStrings__EcAuthDbContext="Server=tcp:${SQL_HOST},1433;Initial Catalog=${SQL_DATABASE};User ID=${SQL_USERNAME};Password=${SQL_PASSWORD};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;" dotnet ef database update'
 #
 # EcAuth DB: Azure SQL Database（1Password から取得）
-# MockIdP: Azure production 環境（1Password から取得）
+# MockIdP: Cloudflare Workers production 環境（1Password から取得）
 
 # =============================================================================
 # Database Configuration (Azure SQL Database)
@@ -34,14 +34,14 @@ PROD_APP_NAME=op://EcAuth/ecauth-prod-app/app_name
 PROD_REDIRECT_URI=op://EcAuth/ecauth-prod-app/redirect_uri
 
 # =============================================================================
-# Production MockIdP Settings (Azure MockIdP との連携)
+# Production MockIdP Settings (MockIdP との連携)
 # =============================================================================
-# EcAuth から Azure MockIdP への OAuth2 連携設定
+# EcAuth から MockIdP への OAuth2 連携設定
 PROD_MOCK_IDP_APP_NAME=op://EcAuth/ecauth-prod-mockidp/app_name
 PROD_MOCK_IDP_CLIENT_ID=op://EcAuth/mockidp-production/default_client_id
 PROD_MOCK_IDP_CLIENT_SECRET=op://EcAuth/mockidp-production/default_client_secret
 
-# MockIdP エンドポイント（Azure Container Apps）
+# MockIdP エンドポイント（Cloudflare Workers）
 MOCK_IDP_BASE_URL=op://EcAuth/mockidp-production/base_url
 PROD_MOCK_IDP_AUTHORIZATION_ENDPOINT=op://EcAuth/mockidp-production/authorization_endpoint
 PROD_MOCK_IDP_TOKEN_ENDPOINT=op://EcAuth/mockidp-production/token_endpoint
