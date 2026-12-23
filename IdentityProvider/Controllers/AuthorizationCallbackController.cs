@@ -62,7 +62,6 @@ namespace IdentityProvider.Controllers
         {
             try
             {
-                var ecAuthDbContext = _context.Clients.Include(c => c.Organization);
                 ViewData["Code"] = code;
                 ViewData["State"] = state;
                 ViewData["Scope"] = scope;
@@ -104,7 +103,10 @@ namespace IdentityProvider.Controllers
                 // （従来は JIT プロビジョニングの後だったため、Client が無くてもユーザーが作られていた）。
                 // State は封緘されているが、Client / Organization / OpenIdProvider の組が DB 上でも
                 // 整合していることを確かめてからユーザープールを決める（EcAuthDocs#122）。
+                // コールバックの URL は全テナント共通で、リクエストのテナントはログイン先と一致しない。
+                // テナントのクエリフィルターは外し、State の値との突き合わせで境界を守る。
                 var client = await _context.Clients
+                    .IgnoreQueryFilters()
                     .ExcludeDeletedOrganizations()
                     .FirstOrDefaultAsync(c => c.Id == stateData.ClientId);
 

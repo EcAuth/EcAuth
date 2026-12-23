@@ -40,17 +40,15 @@ namespace IdentityProvider.Test.Models
         }
 
         [Fact]
-        public async Task WithoutIgnoreQueryFilters_DoesNotExcludeClientOfDeletedOrganization()
+        public async Task WithoutIgnoreQueryFilters_QueryFilterExcludesClientOfDeletedOrganization()
         {
-            // 今の挙動の固定。Organization のクエリフィルター（DeletedAt == null）が先に効いて
-            // ナビゲーションが null になり、「Organization を持たない Client」として素通りする。
-            // /v1/authorization・/v1/auth/callback・/v1/token の Client 検索がこの形。
-            // EcAuthDocs#164 段 4（F-1: Client への HasQueryFilter）で直すときに期待値を反転させる。
-            var client = await _db.Context.Clients
-                .ExcludeDeletedOrganizations()
-                .FirstOrDefaultAsync(c => c.ClientId == "deleted-client");
+            // /v1/authorization・/v1/token の Client 検索がこの形（EcAuth#270 F-1）
+            Assert.False(await _db.Context.Clients.AnyAsync(c => c.ClientId == "deleted-client"));
 
-            Assert.NotNull(client);
+            // Organization が消えたように見えて「Organization を持たない Client」として素通りしないこと
+            Assert.False(await _db.Context.Clients
+                .ExcludeDeletedOrganizations()
+                .AnyAsync(c => c.ClientId == "deleted-client"));
         }
 
         public void Dispose() => _db.Dispose();

@@ -589,11 +589,5 @@ namespace IdentityProvider.Services
                 return false;
             }
         }
-
-        private async Task<string> GetClientIdStringAsync(int clientId)
-        {
-            var client = await _context.Clients.FindAsync(clientId);
-            return client?.ClientId ?? clientId.ToString();
-        }
     }
 }

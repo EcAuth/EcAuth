@@ -79,6 +79,17 @@ namespace IdentityProvider.Models
                 .HasFilter("[parent_organization_id] IS NOT NULL AND [deleted_at] IS NULL")
                 .HasDatabaseName("IX_organization_parent_organization_id_active");
 
+            // Client テナントフィルター（EcAuth#270 F-1）。
+            // テナントをまたいで引く経路（/v1/auth/callback、/v1/b2b/*、platform API、Seeder、運用 CLI）は
+            // IgnoreQueryFilters() を付け、削除済み Organization は ExcludeDeletedOrganizations() で除外する。
+            modelBuilder.Entity<Client>()
+                .HasQueryFilter(c => c.Organization != null && c.Organization.TenantName == _tenantService.TenantName && c.Organization.DeletedAt == null);
+
+            // OpenIdProvider テナントフィルター（Client 経由。EcAuth#270 F-4）。
+            // provider 名は Client 間で衝突しうるため、検索では ClientId（または Id）でも必ず絞ること。
+            modelBuilder.Entity<OpenIdProvider>()
+                .HasQueryFilter(p => p.Client != null && p.Client.Organization != null && p.Client.Organization.TenantName == _tenantService.TenantName && p.Client.Organization.DeletedAt == null);
+
             // EcAuthUserにも同じグローバルクエリフィルターを適用
             modelBuilder.Entity<EcAuthUser>()
                 .HasQueryFilter(u => u.Organization != null && u.Organization.TenantName == _tenantService.TenantName && u.Organization.DeletedAt == null);

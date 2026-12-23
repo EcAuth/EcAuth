@@ -260,7 +260,6 @@ namespace IdentityProvider.Controllers
         {
             var tenantName = _tenantService.TenantName;
             return _context.Clients
-                .ExcludeDeletedOrganizations()
                 .FirstOrDefaultAsync(
                     c => c.Organization != null
                         && c.Organization.TenantName == tenantName

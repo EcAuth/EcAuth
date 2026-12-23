@@ -413,13 +413,8 @@ namespace IdentityProvider.Test.Controllers
         }
 
         [Fact]
-        public async Task Callback_WithClientOfDeletedOrganization_IssuesCodeThatCannotBeLookedUp()
+        public async Task Callback_WithClientOfDeletedOrganization_ReturnsBadRequestWithoutCreatingUser()
         {
-            // 今の挙動の固定。Client 検索が IgnoreQueryFilters() なしで ExcludeDeletedOrganizations() を
-            // 使っているため、Organization のクエリフィルターでナビゲーションが null になり素通りする
-            // （ClientQueryExtensionsRelationalTests で SQLite でも同じことを確認）。発行された認可コードは
-            // AuthorizationCode のクエリフィルターで見えなくなるため、/v1/token の交換では引けない。
-            // EcAuthDocs#164 段 4（F-1）で直すときに、コードを発行しない形へ期待値を反転させる。
             _idp.Userinfo("ext-sub-1", "user@example.com");
             var org = await _context.Organizations.SingleAsync(o => o.Id == OrganizationId);
             // state は封緘済み（削除前に /v1/authorization を通過した）として扱う
@@ -429,11 +424,28 @@ namespace IdentityProvider.Test.Controllers
 
             var result = await CreateController().Index("idp-code", state, "openid");
 
-            var code = GetCode(result);
-            Assert.Single(await _context.AuthorizationCodes.IgnoreQueryFilters().ToListAsync());
-            var authorizationCodeService = new TestableAuthorizationCodeService(
-                _context, new Mock<ILogger<AuthorizationCodeService>>().Object);
-            Assert.Null(await authorizationCodeService.GetAuthorizationCodeAsync(code));
+            Assert.IsType<BadRequestObjectResult>(result);
+            Assert.Empty(_idp.TokenRequestBodies);
+            Assert.Empty(await _context.EcAuthUsers.IgnoreQueryFilters().ToListAsync());
+            Assert.Empty(await _context.AuthorizationCodes.IgnoreQueryFilters().ToListAsync());
+        }
+
+        [Fact]
+        public async Task Callback_WithClientOfAnotherTenant_IssuesCode()
+        {
+            // コールバックの URL は全テナント共通なので、リクエストのテナント（test-tenant）が
+            // ログイン先の Client のテナントと違っても発行できること（EcAuth#270 F-1 の例外）
+            _idp.Userinfo("ext-sub-1", "user@example.com");
+            var org = await _context.Organizations.SingleAsync(o => o.Id == OrganizationId);
+            org.TenantName = "shop-tenant";
+            await _context.SaveChangesAsync();
+            _context.ChangeTracker.Clear();
+
+            var result = await Callback();
+
+            GetCode(result);
+            var code = await _context.AuthorizationCodes.IgnoreQueryFilters().SingleAsync();
+            Assert.Equal(ClientDbId, code.ClientId);
         }
 
         public void Dispose()

@@ -109,8 +109,9 @@ namespace IdentityProvider.Controllers
                 });
             }
 
+            // リクエストのテナントに属し、Organization が削除されていない Client だけを対象にする
+            // （Client のクエリフィルター。EcAuth#270 F-1）
             var Client = await _context.Clients
-                .ExcludeDeletedOrganizations()
                 .Include(c => c.RedirectUris)
                 .Where(c => c.ClientId == client_id)
                 .FirstOrDefaultAsync();

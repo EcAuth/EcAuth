@@ -67,7 +67,7 @@ namespace IdentityProvider.Test.Controllers
                 Id = OrganizationDbId,
                 Code = "test-org",
                 Name = "Test Org",
-                TenantName = "test",
+                TenantName = "test-tenant",
                 CreatedAt = DateTimeOffset.UtcNow,
                 UpdatedAt = DateTimeOffset.UtcNow
             });
@@ -336,20 +336,29 @@ namespace IdentityProvider.Test.Controllers
         }
 
         [Fact]
-        public async Task Federate_WithClientOfDeletedOrganization_CurrentlyRedirectsToProvider()
+        public async Task Federate_WithClientOfDeletedOrganization_ReturnsInvalidRequest()
         {
-            // 今の挙動の固定。Client 検索が IgnoreQueryFilters() なしで ExcludeDeletedOrganizations() を
-            // 使っているため、Organization のクエリフィルターでナビゲーションが null になり素通りする
-            // （ClientQueryExtensionsRelationalTests）。EcAuthDocs#164 段 4（F-1）で 400 へ反転させる。
-            // このフィクスチャの Organization は TenantName が MockTenantService と異なるためフィルターを外して引く
-            var org = await _context.Organizations.IgnoreQueryFilters().SingleAsync(o => o.Id == OrganizationDbId);
+            var org = await _context.Organizations.SingleAsync(o => o.Id == OrganizationDbId);
             org.DeletedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
             var result = await Federate(ValidChallenge, "S256");
 
-            var state = await UnsealStateFrom(result);
-            Assert.Equal(1, state.ClientId);
+            Assert.Equal("invalid_request", GetError(result));
+        }
+
+        [Fact]
+        public async Task Federate_WithClientOfAnotherTenant_ReturnsInvalidRequest()
+        {
+            // 認可コードは発行先 Client のテナントでしか交換できないため、別テナントのホストでは
+            // 外部 IdP へ送る前に拒否する（EcAuth#270 F-1）
+            var org = await _context.Organizations.SingleAsync(o => o.Id == OrganizationDbId);
+            org.TenantName = "another-tenant";
+            await _context.SaveChangesAsync();
+
+            var result = await Federate(ValidChallenge, "S256");
+
+            Assert.Equal("invalid_request", GetError(result));
         }
 
         public void Dispose()

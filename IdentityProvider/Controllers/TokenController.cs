@@ -147,8 +147,8 @@ namespace IdentityProvider.Controllers
                 Client? client;
                 using (TimingScope.Begin("client_lookup"))
                 {
+                    // テナントと論理削除は Client のクエリフィルターで絞る（EcAuth#270 F-1）
                     client = await _context.Clients
-                        .ExcludeDeletedOrganizations()
                         .FirstOrDefaultAsync(c => c.ClientId == client_id);
                 }
 
