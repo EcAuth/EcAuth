@@ -8,7 +8,7 @@
 #   op run --env-file=.env.staging.tpl -- bash -c 'ConnectionStrings__EcAuthDbContext="Server=tcp:${SQL_HOST},1433;Initial Catalog=${SQL_DATABASE};User ID=${SQL_USERNAME};Password=${SQL_PASSWORD};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;" dotnet ef database update'
 #
 # EcAuth DB: Azure SQL Database（1Password から取得）
-# MockIdP: Azure staging 環境（1Password から取得）
+# MockIdP: Cloudflare Workers staging 環境（1Password から取得）
 
 # =============================================================================
 # Database Configuration (Azure SQL Database)
@@ -34,14 +34,14 @@ STAGING_APP_NAME=op://EcAuth/ecauth-staging-app/app_name
 STAGING_REDIRECT_URI=op://EcAuth/ecauth-staging-app/redirect_uri
 
 # =============================================================================
-# Staging MockIdP Settings (Azure MockIdP との連携)
+# Staging MockIdP Settings (MockIdP との連携)
 # =============================================================================
-# EcAuth から Azure MockIdP への OAuth2 連携設定
+# EcAuth から MockIdP への OAuth2 連携設定
 STAGING_MOCK_IDP_APP_NAME=op://EcAuth/ecauth-staging-mockidp/app_name
 STAGING_MOCK_IDP_CLIENT_ID=op://EcAuth/mockidp-staging/default_client_id
 STAGING_MOCK_IDP_CLIENT_SECRET=op://EcAuth/mockidp-staging/default_client_secret
 
-# MockIdP エンドポイント（Azure Container Apps）
+# MockIdP エンドポイント（Cloudflare Workers）
 MOCK_IDP_BASE_URL=op://EcAuth/mockidp-staging/base_url
 STAGING_MOCK_IDP_AUTHORIZATION_ENDPOINT=op://EcAuth/mockidp-staging/authorization_endpoint
 STAGING_MOCK_IDP_TOKEN_ENDPOINT=op://EcAuth/mockidp-staging/token_endpoint
