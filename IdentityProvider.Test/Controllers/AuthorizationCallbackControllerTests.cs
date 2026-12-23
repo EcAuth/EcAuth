@@ -346,14 +346,13 @@ namespace IdentityProvider.Test.Controllers
         }
 
         [Fact]
-        public async Task Callback_WhenUserinfoHasNoSubject_ReturnsServerError()
+        public async Task Callback_WhenUserinfoHasNoSubject_ReturnsBadRequest()
         {
             _idp.UserinfoResponse(HttpStatusCode.OK, "{\"email\":\"user@example.com\"}");
 
             var result = await Callback();
 
-            // sub が無いと UserService が ArgumentException を投げ、500 になる
-            Assert.Equal(500, Assert.IsType<ObjectResult>(result).StatusCode);
+            Assert.IsType<BadRequestObjectResult>(result);
             Assert.Empty(await _context.EcAuthUsers.ToListAsync());
         }
 
@@ -410,6 +409,63 @@ namespace IdentityProvider.Test.Controllers
 
             var user = await _context.EcAuthUsers.SingleAsync();
             Assert.Equal(expectedVerified, user.EmailVerifiedAt != null);
+        }
+
+        // ---- IdP の種類（EcAuth#62） ----
+
+        private async Task ConfigureProvider(string? type, string? subjectNamespace)
+        {
+            var provider = await _context.OpenIdProviders.SingleAsync(p => p.Id == ProviderId);
+            provider.ProviderType = type;
+            provider.SubjectNamespace = subjectNamespace;
+            await _context.SaveChangesAsync();
+        }
+
+        [Theory]
+        [InlineData("google", "google", false)]
+        [InlineData("yahoojp", "yahoojp:dev-1", true)]
+        [InlineData(null, null, true)]
+        public async Task Callback_UsesNormalizerOfProviderType(string? type, string? subjectNamespace, bool expectedVerified)
+        {
+            // gmail.com 以外で hd の無いメールアドレスは、Google のときだけ未確認になる
+            await ConfigureProvider(type, subjectNamespace);
+            _idp.UserinfoResponse(HttpStatusCode.OK, "{\"sub\":\"ext-sub-1\",\"email\":\"user@example.com\",\"email_verified\":\"true\"}");
+
+            GetCode(await Callback());
+
+            var user = await _context.EcAuthUsers.SingleAsync();
+            Assert.Equal(expectedVerified, user.VerifiedEmailHash != null);
+            var identity = await _context.EcAuthUserIdentities.SingleAsync();
+            Assert.Equal($"idp:client-a:{subjectNamespace ?? $"row:{ProviderId}"}", identity.IssuerKey);
+        }
+
+        [Fact]
+        public async Task Callback_WithLine_CreatesUserWithoutEmail()
+        {
+            await ConfigureProvider("line", "line:123");
+            _idp.UserinfoResponse(HttpStatusCode.OK, "{\"sub\":\"U1\",\"name\":\"n\"}");
+
+            GetCode(await Callback());
+
+            var user = await _context.EcAuthUsers.SingleAsync();
+            Assert.Equal(string.Empty, user.EmailHash);
+            Assert.Null(user.VerifiedEmailHash);
+        }
+
+        [Theory]
+        [InlineData("unknown", null)]
+        [InlineData("google", null)]
+        [InlineData("line", "line:")]
+        public async Task Callback_WithMisconfiguredProvider_ReturnsBadRequestBeforeContactingIdp(string type, string? subjectNamespace)
+        {
+            await ConfigureProvider(type, subjectNamespace);
+            _idp.Userinfo("ext-sub-1", "user@example.com");
+
+            var result = await Callback();
+
+            Assert.IsType<BadRequestObjectResult>(result);
+            Assert.Empty(_idp.TokenRequestBodies);
+            Assert.Empty(await _context.EcAuthUsers.ToListAsync());
         }
 
         [Fact]
