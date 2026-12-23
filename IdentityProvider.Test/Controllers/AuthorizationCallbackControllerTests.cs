@@ -164,7 +164,7 @@ namespace IdentityProvider.Test.Controllers
             Assert.Equal(EmailHashUtil.HashEmail("user@example.com"), user.EmailHash);
             var identity = Assert.Single(await _context.EcAuthUserIdentities.IgnoreQueryFilters().ToListAsync());
             Assert.Equal(user.Subject, identity.EcAuthSubject);
-            Assert.Equal(B2CIssuerKey.ForIdp(ProviderId), identity.IssuerKey);
+            Assert.Equal($"idp:client-a:row:{ProviderId}", identity.IssuerKey);
             Assert.Equal(ExternalIdHasher.HashCaseSensitive("ext-sub-1"), identity.ExternalId);
             // expand 期間の二重書き
             var mapping = Assert.Single(await _context.ExternalIdpMappings.ToListAsync());

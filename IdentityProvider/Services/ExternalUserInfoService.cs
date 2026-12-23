@@ -121,7 +121,7 @@ namespace IdentityProvider.Services
         /// <para>
         /// provider 名は Client 間で衝突しうるので、名前だけで OpenIdProvider を引かない（別 Client の
         /// userinfo エンドポイントへ別の IdP のトークンを送ってしまう）。紐付きの確認は
-        /// <see cref="EcAuthUserIdentity"/>（issuer_key = idp:{open_id_provider.id}）を正とし、
+        /// <see cref="EcAuthUserIdentity"/>（issuer_key = idp:{client_id}:{subject_namespace}）を正とし、
         /// identity を持たない旧ユーザーだけ旧 <see cref="ExternalIdpMapping"/> を見る（expand 期間。
         /// 旧 mapping は Organization をまたぐ一意制約に当たる場合は書かれないため、identity だけを持つ
         /// ユーザーがいる）。
@@ -143,6 +143,7 @@ namespace IdentityProvider.Services
 
             var query = _context.OpenIdProviders
                 .IgnoreQueryFilters()
+                .Include(p => p.Client)
                 .Where(p => p.Name == providerName
                     && p.Client != null
                     && p.Client.OrganizationId == user.OrganizationId);
@@ -156,13 +157,13 @@ namespace IdentityProvider.Services
                 return null;
             }
 
-            var issuerKeys = candidates.Select(p => B2CIssuerKey.ForIdp(p.Id)).ToList();
+            var issuerKeys = candidates.Select(p => B2CIssuerKey.ForIdp(p.Client!.ClientId, p)).ToList();
             var linkedIssuerKeys = await _context.EcAuthUserIdentities
                 .IgnoreQueryFilters()
                 .Where(i => i.EcAuthSubject == ecAuthSubject && issuerKeys.Contains(i.IssuerKey))
                 .Select(i => i.IssuerKey)
                 .ToListAsync();
-            var linked = candidates.Where(p => linkedIssuerKeys.Contains(B2CIssuerKey.ForIdp(p.Id))).ToList();
+            var linked = candidates.Where(p => linkedIssuerKeys.Contains(B2CIssuerKey.ForIdp(p.Client!.ClientId, p))).ToList();
             if (linked.Count == 1)
             {
                 return linked[0];

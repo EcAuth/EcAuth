@@ -16,6 +16,14 @@ namespace IdentityProvider.Migrations
                 table: "ecauth_user");
 
             migrationBuilder.AddColumn<string>(
+                name: "subject_namespace",
+                table: "open_id_provider",
+                type: "varchar(128)",
+                unicode: false,
+                maxLength: 128,
+                nullable: true);
+
+            migrationBuilder.AddColumn<string>(
                 name: "client_id",
                 table: "ecauth_user",
                 type: "varchar(512)",
@@ -36,7 +44,7 @@ namespace IdentityProvider.Migrations
                     id = table.Column<int>(type: "int", nullable: false)
                         .Annotation("SqlServer:Identity", "1, 1"),
                     ecauth_subject = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
-                    issuer_key = table.Column<string>(type: "varchar(520)", unicode: false, maxLength: 520, nullable: false),
+                    issuer_key = table.Column<string>(type: "varchar(645)", unicode: false, maxLength: 645, nullable: false),
                     external_id = table.Column<string>(type: "varchar(64)", unicode: false, maxLength: 64, nullable: false),
                     client_id = table.Column<string>(type: "varchar(512)", unicode: false, maxLength: 512, nullable: true),
                     created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
@@ -90,6 +98,11 @@ namespace IdentityProvider.Migrations
             // client_id を決められなかったユーザーに Client ごとの identity を作ると、最初にログインした
             // Client にプールが確定した後、もう一方の Client からは別プールとして拒否されてログインできなくなる。
             //
+            // issuer_key は C# の B2CIssuerKey.ForIdp と同じ値にする（subject_namespace が無い行は row:{id}）。
+            // このマイグレーションの時点では subject_namespace は全行 NULL だが、transition リリースで再実行する
+            // ときには、複数の行が同じ namespace を持ちうる（Google の共通アプリと自前アプリなど）。同じ
+            // (issuer_key, external_id) になる mapping は古い方の 1 件だけを移す。
+            //
             // external_id は C# の ExternalIdHasher.HashCaseSensitive と同じ値にする:
             //   hash = Convert.ToHexString(SHA256(UTF8(sub)))   // 大文字 hex 64 文字、小文字化も Trim もしない
             // T-SQL では UTF-8 照合順序で varchar に変換して HASHBYTES に渡す（nvarchar のままだと UTF-16LE に
@@ -121,7 +134,8 @@ namespace IdentityProvider.Migrations
 
                 EXEC('
                     WITH cand AS (
-                        SELECT m.id AS mapping_id, u.subject, p.id AS provider_id, c.client_id,
+                        SELECT m.id AS mapping_id, u.subject, c.client_id,
+                               COALESCE(NULLIF(p.subject_namespace, ''''), ''row:'' + CONVERT(varchar(20), p.id)) AS subject_namespace,
                                m.external_subject, m.created_at
                         FROM dbo.external_idp_mapping m
                         JOIN dbo.ecauth_user u ON u.subject = m.ecauth_subject
@@ -129,7 +143,7 @@ namespace IdentityProvider.Migrations
                         JOIN dbo.client c ON c.id = p.client_id AND c.organization_id = u.organization_id
                                          AND c.client_id = u.client_id
                     ), uniq AS (
-                        SELECT mapping_id, MIN(subject) AS subject, MIN(provider_id) AS provider_id,
+                        SELECT mapping_id, MIN(subject) AS subject, MIN(subject_namespace) AS subject_namespace,
                                MIN(client_id) AS client_id, MIN(external_subject) AS external_subject,
                                MIN(created_at) AS created_at
                         FROM cand
@@ -137,17 +151,21 @@ namespace IdentityProvider.Migrations
                         HAVING COUNT(*) = 1
                     ), hashed AS (
                         SELECT q.subject, q.client_id, q.created_at,
-                               ''idp:'' + CONVERT(varchar(20), q.provider_id) AS issuer_key,
+                               ''idp:'' + q.client_id + '':'' + q.subject_namespace AS issuer_key,
                                CONVERT(varchar(64), HASHBYTES(''SHA2_256'',
                                    CONVERT(varchar(1020), q.external_subject COLLATE Latin1_General_100_CI_AS_SC_UTF8)), 2) AS external_id
                         FROM uniq q
                         WHERE PATINDEX(N''%[^ -~]%'', q.external_subject COLLATE Latin1_General_100_BIN2) = 0
                           AND q.external_subject <> N''''
+                    ), ranked AS (
+                        SELECT h.*, ROW_NUMBER() OVER (
+                            PARTITION BY h.issuer_key, h.external_id ORDER BY h.created_at, h.subject) AS rn
+                        FROM hashed h
                     )
                     INSERT INTO dbo.ecauth_user_identity (ecauth_subject, issuer_key, external_id, client_id, created_at)
                     SELECT h.subject, h.issuer_key, h.external_id, h.client_id, h.created_at
-                    FROM hashed h
-                    WHERE NOT EXISTS (
+                    FROM ranked h
+                    WHERE h.rn = 1 AND NOT EXISTS (
                         SELECT 1 FROM dbo.ecauth_user_identity i
                         WHERE i.issuer_key = h.issuer_key AND i.external_id = h.external_id);
                 ');
@@ -167,6 +185,10 @@ namespace IdentityProvider.Migrations
             migrationBuilder.DropIndex(
                 name: "IX_ecauth_user_organization_id",
                 table: "ecauth_user");
+
+            migrationBuilder.DropColumn(
+                name: "subject_namespace",
+                table: "open_id_provider");
 
             migrationBuilder.DropColumn(
                 name: "client_id",

@@ -82,7 +82,7 @@ namespace IdentityProvider.Test.Services
 
             var identity = Assert.Single(await Identities());
             Assert.Equal(user.Subject, identity.EcAuthSubject);
-            Assert.Equal("idp:101", identity.IssuerKey);
+            Assert.Equal("idp:client-a:row:101", identity.IssuerKey);
             Assert.Equal(ExternalIdHasher.HashCaseSensitive("Sub-1"), identity.ExternalId);
             Assert.Equal("client-a", identity.ClientId);
 
@@ -166,6 +166,37 @@ namespace IdentityProvider.Test.Services
         }
 
         [Fact]
+        public async Task SwitchingProviderRowWithSameSubjectNamespace_ResolvesSameUser()
+        {
+            // Google を共通アプリから自前アプリへ切り替えると OpenIdProvider の行が変わる。sub の払い出し
+            // 単位が同じなら同じユーザーに解決する（issuer_key を行単位にしない理由）
+            var before = NewProvider(103, "google-shared", _client.Id);
+            before.SubjectNamespace = "google";
+            var after = NewProvider(104, "google-own", _client.Id);
+            after.SubjectNamespace = "google";
+
+            var first = await Login(before, "sub-1");
+            var second = await Login(after, "sub-1");
+
+            Assert.Equal(first.Subject, second.Subject);
+            Assert.Equal("idp:client-a:google", Assert.Single(await Identities()).IssuerKey);
+        }
+
+        [Fact]
+        public async Task SameSubjectNamespaceInAnotherClient_IsDifferentUser()
+        {
+            _google.SubjectNamespace = "google";
+            _otherClientGoogle.SubjectNamespace = "google";
+
+            var a = await Login(_google, "sub-1");
+            var a2 = await Login(_otherClientGoogle, "sub-1", client: _otherClientSameOrg);
+
+            Assert.NotEqual(a.Subject, a2.Subject);
+            Assert.Equal(new[] { "idp:client-a2:google", "idp:client-a:google" },
+                (await Identities()).Select(i => i.IssuerKey).OrderBy(k => k, StringComparer.Ordinal));
+        }
+
+        [Fact]
         public async Task Resolution_DoesNotDependOnRequestTenant()
         {
             // /v1/auth/callback は固定のホストへ戻るため、リクエストのテナントはログイン先と一致しない。
@@ -229,7 +260,7 @@ namespace IdentityProvider.Test.Services
             Assert.Equal("legacy-1", user.Subject);
             Assert.Equal("client-a", user.ClientId);
             var identity = Assert.Single(await Identities());
-            Assert.Equal(("legacy-1", "idp:101"), (identity.EcAuthSubject, identity.IssuerKey));
+            Assert.Equal(("legacy-1", "idp:client-a:row:101"), (identity.EcAuthSubject, identity.IssuerKey));
             Assert.Single(await Users());
         }
 
@@ -270,7 +301,7 @@ namespace IdentityProvider.Test.Services
 
             Assert.Equal(google.Subject, line.Subject);
             Assert.Single(await Users());
-            Assert.Equal(new[] { "idp:101", "idp:102" }, (await Identities()).Select(i => i.IssuerKey).OrderBy(k => k));
+            Assert.Equal(new[] { "idp:client-a:row:101", "idp:client-a:row:102" }, (await Identities()).Select(i => i.IssuerKey).OrderBy(k => k));
         }
 
         [Fact]
@@ -337,7 +368,7 @@ namespace IdentityProvider.Test.Services
             _context.EcAuthUserIdentities.Add(new EcAuthUserIdentity
             {
                 EcAuthSubject = google.Subject,
-                IssuerKey = B2CIssuerKey.ForIdp(_line.Id),
+                IssuerKey = B2CIssuerKey.ForIdp("client-a", _line),
                 ExternalId = ExternalIdHasher.HashCaseSensitive("l-sub"),
                 ClientId = "client-a"
             });

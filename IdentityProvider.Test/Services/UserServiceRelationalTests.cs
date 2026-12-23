@@ -112,7 +112,7 @@ namespace IdentityProvider.Test.Services
         public async Task SameProviderNameAndSubject_InAnotherOrganization_CreatesSeparateUser()
         {
             // 旧: UNIQUE (external_provider, external_subject) が Organization をまたいで効き DbUpdateException。
-            // identity の issuer_key は OpenIdProvider の行（idp:101 / idp:201）なので衝突しない。
+            // identity の issuer_key は Client を含む（idp:client-a:… / idp:client-b:…）ので衝突しない。
             // 二重書きは旧構造に既に行がある側を書かない（書けば旧制約に当たる）。
             var a = await Login(_google, "sub-1", "a@example.com");
 
@@ -143,7 +143,7 @@ namespace IdentityProvider.Test.Services
             _db.Context.EcAuthUserIdentities.Add(new EcAuthUserIdentity
             {
                 EcAuthSubject = user.Subject,
-                IssuerKey = B2CIssuerKey.ForIdp(_google.Id),
+                IssuerKey = B2CIssuerKey.ForIdp("client-a", _google),
                 ExternalId = ExternalIdHasher.HashCaseSensitive("sub-1"),
                 ClientId = "client-a"
             });

@@ -36,7 +36,7 @@ namespace IdentityProvider.Services
                 OrganizationId: request.Client.OrganizationId.Value,
                 ProviderName: request.Provider.Name,
                 ExternalSubject: request.ExternalSubject,
-                IssuerKey: B2CIssuerKey.ForIdp(request.Provider.Id),
+                IssuerKey: B2CIssuerKey.ForIdp(request.Client.ClientId, request.Provider),
                 ExternalId: ExternalIdHasher.HashCaseSensitive(request.ExternalSubject),
                 EmailHash: HashEmailOrEmpty(request.Email, request.Provider.Name),
                 EmailVerified: request.EmailVerified);
@@ -68,7 +68,7 @@ namespace IdentityProvider.Services
         /// <remarks>
         /// テナントのクエリフィルターは使わない（<c>IgnoreQueryFilters</c>）。/v1/auth/callback は
         /// 外部 IdP から固定のホストへ戻ってくるため、リクエストのテナントがログイン先の
-        /// Organization と一致するとは限らない。代わりに、issuer_key（OpenIdProvider の行 = Client）で
+        /// Organization と一致するとは限らない。代わりに、issuer_key（Client と IdP の sub の払い出し単位）で
         /// 引き、見つけたユーザーの Client / Organization を明示的に照合する。
         /// </remarks>
         private async Task<EcAuthUser> ResolveOnceAsync(ResolvedLogin login, bool claimLost = false)

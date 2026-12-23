@@ -4,6 +4,7 @@ using IdentityProvider.Controllers;
 using IdentityProvider.Models;
 using IdentityProvider.Services;
 using IdentityProvider.Test.TestHelpers;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
@@ -58,6 +59,12 @@ namespace IdentityProvider.Test.Services
             ClientId = clientId
         };
 
+        private string IssuerKeyOf(int providerId)
+        {
+            var provider = _context.OpenIdProviders.Include(p => p.Client).Single(p => p.Id == providerId);
+            return B2CIssuerKey.ForIdp(provider.Client!.ClientId, provider);
+        }
+
         private void SeedUser(string subject, int orgId, string? clientId, int? identityProviderId = null, bool legacyMapping = false)
         {
             var user = new EcAuthUser { Subject = subject, EmailHash = "", OrganizationId = orgId, ClientId = clientId };
@@ -67,7 +74,7 @@ namespace IdentityProvider.Test.Services
                 _context.EcAuthUserIdentities.Add(new EcAuthUserIdentity
                 {
                     EcAuthSubject = subject,
-                    IssuerKey = B2CIssuerKey.ForIdp(pid),
+                    IssuerKey = IssuerKeyOf(pid),
                     ExternalId = ExternalIdHasher.HashCaseSensitive("sub"),
                     ClientId = clientId,
                     EcAuthUser = user
@@ -134,6 +141,20 @@ namespace IdentityProvider.Test.Services
 
             Assert.Null(await Get("legacy-a"));
             Assert.Empty(_http.Requests);
+        }
+
+        [Fact]
+        public async Task ProviderWithSubjectNamespace_IsMatchedByNamespace()
+        {
+            _context.OpenIdProviders.Single(p => p.Id == 101).SubjectNamespace = "google";
+            _context.SaveChanges();
+            // Client を読み込み済みでなくても照合できること（Include の漏れを検出する）
+            SeedUser("u-a", 10, "client-a", identityProviderId: 101);
+            _context.ChangeTracker.Clear();
+
+            await Get("u-a");
+
+            Assert.Equal("https://idp-a.example.com/userinfo", Assert.Single(_http.Requests));
         }
 
         [Fact]

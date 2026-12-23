@@ -10,8 +10,8 @@ namespace IdentityProvider.Models
     /// B2B の <see cref="B2BUserIdentity"/> と同じ形。1 人の B2C ユーザーに、ソーシャルログイン
     /// （Google / LINE など）や EC-CUBE 会員（Phase 2）といった複数の識別子がぶら下がる。
     /// 一意性は <c>(issuer_key, external_id)</c> の複合で担保する。<c>issuer_key</c> は
-    /// <see cref="B2CIssuerKey"/> の記法で、グローバル一意な値（open_id_provider.id /
-    /// client_id）から作るため organization_id を含めない。
+    /// <see cref="B2CIssuerKey"/> の記法で、グローバル一意な client_id を
+    /// 必ず含むため organization_id を含めない。
     ///
     /// 旧 <see cref="ExternalIdpMapping"/>（<c>(external_provider, external_subject)</c> が全テナント一意）
     /// の置き換え先。移行は 3 リリースで行う（expand → transition → contract）。
@@ -20,10 +20,11 @@ namespace IdentityProvider.Models
     public class EcAuthUserIdentity
     {
         /// <summary>
-        /// issuer_key の最大長。<c>"client:" + <see cref="Client.ClientId"/>(512)</c> を収める
-        /// （<see cref="B2BUserIdentity.IssuerKeyMaxLength"/> と同じ）。
+        /// issuer_key の最大長。最も長い
+        /// <c>"idp:"(4) + <see cref="Client.ClientId"/>(512) + ":"(1) + <see cref="OpenIdProvider.SubjectNamespace"/>(128)</c>
+        /// を収める。
         /// </summary>
-        public const int IssuerKeyMaxLength = B2BUserIdentity.IssuerKeyMaxLength;
+        public const int IssuerKeyMaxLength = 4 + 512 + 1 + OpenIdProvider.SubjectNamespaceMaxLength;
 
         /// <summary>external_id の最大長。格納されるのは 64 文字の大文字 hex。</summary>
         public const int ExternalIdMaxLength = 64;

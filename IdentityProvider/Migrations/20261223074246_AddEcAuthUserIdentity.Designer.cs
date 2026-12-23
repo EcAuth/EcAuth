@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace IdentityProvider.Migrations
 {
     [DbContext(typeof(EcAuthDbContext))]
-    [Migration("20261110045400_AddEcAuthUserIdentity")]
+    [Migration("20261223074246_AddEcAuthUserIdentity")]
     partial class AddEcAuthUserIdentity
     {
         /// <inheritdoc />
@@ -884,9 +884,9 @@ namespace IdentityProvider.Migrations
 
                     b.Property<string>("IssuerKey")
                         .IsRequired()
-                        .HasMaxLength(520)
+                        .HasMaxLength(645)
                         .IsUnicode(false)
-                        .HasColumnType("varchar(520)")
+                        .HasColumnType("varchar(645)")
                         .HasColumnName("issuer_key");
 
                     b.HasKey("Id");
@@ -1164,6 +1164,12 @@ namespace IdentityProvider.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("name");
+
+                    b.Property<string>("SubjectNamespace")
+                        .HasMaxLength(128)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("subject_namespace");
 
                     b.Property<string>("TokenEndpoint")
                         .HasColumnType("nvarchar(max)")
