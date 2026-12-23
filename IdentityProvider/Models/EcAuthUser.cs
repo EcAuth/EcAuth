@@ -41,12 +41,25 @@ namespace IdentityProvider.Models
         public string? ClientId { get; set; }
 
         /// <summary>
-        /// <see cref="EmailHash"/> のメールアドレスが確認済みになった時刻。null は未確認。
-        /// 確認済みメールアドレス同士だけ自動で統合する（未確認で統合すると、他人のメールアドレスで
-        /// IdP アカウントを作って既存会員として入れてしまうため）。
+        /// <see cref="VerifiedEmailHash"/> のメールアドレスが確認済みになった時刻（記録用）。
+        /// 現在のメールアドレスが確認済みかどうかは、この値の有無では判定しない。
         /// </summary>
         [Column("email_verified_at")]
         public DateTimeOffset? EmailVerifiedAt { get; set; }
+
+        /// <summary>
+        /// 確認済みになったメールアドレスのハッシュ。<see cref="EmailHash"/> と一致するときだけ、現在の
+        /// メールアドレスを確認済みとして扱う。確認済みメールアドレス同士だけ自動で統合する（未確認で
+        /// 統合すると、他人のメールアドレスで IdP アカウントを作って既存会員として入れてしまうため）。
+        /// <para>
+        /// 確認時刻だけで判定しないのは、email_hash だけが書き換わる経路があるため。ロールアウト中の
+        /// 旧インスタンスは確認状態の列を知らず、同じユーザーの並行ログインでは EF Core が変わっていない
+        /// null を UPDATE に含めない。どちらも、前のメールアドレスの確認時刻が残る。
+        /// </para>
+        /// </summary>
+        [Column("verified_email_hash")]
+        [MaxLength(255)]
+        public string? VerifiedEmailHash { get; set; }
 
         [Column("created_at")]
         public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

@@ -135,7 +135,7 @@ namespace IdentityProvider.Services
                     .Where(u => u.ClientId == login.ClientId
                         && u.OrganizationId == login.OrganizationId
                         && u.EmailHash == login.EmailHash
-                        && u.EmailVerifiedAt != null)
+                        && u.VerifiedEmailHash == login.EmailHash)
                     .Take(2)
                     .ToListAsync();
                 if (candidates.Count == 1)
@@ -156,11 +156,13 @@ namespace IdentityProvider.Services
             }
 
             // 4. それ以外 → 新しいユーザーと identity を作る（JIT プロビジョニング）
+            var emailVerified = login.EmailVerified && login.EmailHash.Length > 0;
             var newUser = new EcAuthUser
             {
                 Subject = Guid.NewGuid().ToString(),
                 EmailHash = login.EmailHash,
-                EmailVerifiedAt = login.EmailVerified && login.EmailHash.Length > 0 ? now : null,
+                EmailVerifiedAt = emailVerified ? now : null,
+                VerifiedEmailHash = emailVerified ? login.EmailHash : null,
                 OrganizationId = login.OrganizationId,
                 ClientId = login.ClientId,
                 CreatedAt = now,
@@ -244,7 +246,7 @@ namespace IdentityProvider.Services
         /// <list type="bullet">
         /// <item>メールアドレスが無いログイン（LINE など）では触らない。別の識別子で得た値を消さないため</item>
         /// <item>変わっていたら更新し、確認状態は今回の値にする</item>
-        /// <item>同じなら、今回確認済みのときだけ確認時刻を埋める（未確認の表明で降格はしない）</item>
+        /// <item>同じなら、今回確認済みのときだけ確認状態を埋める（未確認の表明で降格はしない）</item>
         /// </list>
         /// </summary>
         private static void ApplyEmail(EcAuthUser user, ResolvedLogin login, DateTimeOffset now)
@@ -257,11 +259,13 @@ namespace IdentityProvider.Services
             {
                 user.EmailHash = login.EmailHash;
                 user.EmailVerifiedAt = login.EmailVerified ? now : null;
+                user.VerifiedEmailHash = login.EmailVerified ? login.EmailHash : null;
                 user.UpdatedAt = now;
             }
-            else if (login.EmailVerified && user.EmailVerifiedAt == null)
+            else if (login.EmailVerified && user.VerifiedEmailHash != login.EmailHash)
             {
                 user.EmailVerifiedAt = now;
+                user.VerifiedEmailHash = login.EmailHash;
                 user.UpdatedAt = now;
             }
         }

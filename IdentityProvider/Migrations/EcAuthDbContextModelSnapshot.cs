@@ -835,6 +835,11 @@ namespace IdentityProvider.Migrations
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("updated_at");
 
+                    b.Property<string>("VerifiedEmailHash")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("verified_email_hash");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OrganizationId");

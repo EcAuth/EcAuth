@@ -52,7 +52,14 @@ namespace IdentityProvider.Test.Services
         }
 
         private Task<EcAuthUser> Login(OpenIdProvider provider, string sub, string? email, bool verified = false, Client? client = null) =>
-            _service.ResolveFederatedUserAsync(new IUserService.FederatedLoginRequest
+            Login(_service, provider, sub, email, verified, client);
+
+        /// <summary>別の要求（別の DbContext）としてログインする。</summary>
+        private Task<EcAuthUser> LoginOn(EcAuthDbContext context, OpenIdProvider provider, string sub, string? email, bool verified) =>
+            Login(new UserService(context, new Mock<ILogger<UserService>>().Object), provider, sub, email, verified);
+
+        private Task<EcAuthUser> Login(UserService service, OpenIdProvider provider, string sub, string? email, bool verified, Client? client = null) =>
+            service.ResolveFederatedUserAsync(new IUserService.FederatedLoginRequest
             {
                 Client = client ?? _client,
                 Provider = provider,
@@ -202,6 +209,73 @@ namespace IdentityProvider.Test.Services
             var legacy = await check.EcAuthUsers.IgnoreQueryFilters().SingleAsync(u => u.Subject == "legacy-1");
             Assert.Equal("client-a2", legacy.ClientId);
             Assert.False(await check.EcAuthUserIdentities.IgnoreQueryFilters().AnyAsync(i => i.EcAuthSubject == "legacy-1"));
+        }
+
+        // ---- 確認済みメールアドレスと確認状態の対応 ----
+
+        [Fact]
+        public async Task EmailHashChangedByOldInstance_IsNotTreatedAsVerified()
+        {
+            // ロールアウト中の旧インスタンスは確認状態の列を知らず、email_hash だけを書き換える
+            var user = await Login(_google, "g-sub", "a@example.com", verified: true);
+            await using (var old = _db.CreateSiblingContext())
+            {
+                await old.EcAuthUsers.IgnoreQueryFilters().Where(u => u.Subject == user.Subject)
+                    .ExecuteUpdateAsync(set => set.SetProperty(u => u.EmailHash, EmailHashUtil.HashEmail("b@example.com")));
+            }
+
+            await using var next = _db.CreateSiblingContext();
+            var ownerOfB = await LoginOn(next, _line, "l-sub", "b@example.com", verified: true);
+
+            Assert.NotEqual(user.Subject, ownerOfB.Subject);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ConcurrentLoginsWithDifferentEmails_DoNotVerifyUnverifiedEmail(bool verifiedSavesFirst)
+        {
+            var user = await Login(_google, "g-sub", "a@example.com", verified: false);
+            await using var verifiedRequest = _db.CreateSiblingContext();
+            await using var unverifiedRequest = _db.CreateSiblingContext();
+            // どちらの要求も、相手が保存する前の行を読み込み済みにする
+            await verifiedRequest.EcAuthUsers.IgnoreQueryFilters().LoadAsync();
+            await unverifiedRequest.EcAuthUsers.IgnoreQueryFilters().LoadAsync();
+
+            if (verifiedSavesFirst)
+            {
+                await LoginOn(verifiedRequest, _google, "g-sub", "a@example.com", verified: true);
+                await LoginOn(unverifiedRequest, _google, "g-sub", "b@example.com", verified: false);
+            }
+            else
+            {
+                await LoginOn(unverifiedRequest, _google, "g-sub", "b@example.com", verified: false);
+                await LoginOn(verifiedRequest, _google, "g-sub", "a@example.com", verified: true);
+            }
+
+            await using var next = _db.CreateSiblingContext();
+            var stored = await next.EcAuthUsers.IgnoreQueryFilters().SingleAsync();
+            Assert.Equal(EmailHashUtil.HashEmail("b@example.com"), stored.EmailHash);
+            var ownerOfB = await LoginOn(next, _line, "l-sub", "b@example.com", verified: true);
+            Assert.NotEqual(user.Subject, ownerOfB.Subject);
+        }
+
+        [Fact]
+        public async Task EmailVerifiedAgainAfterMismatch_LinksToSameUser()
+        {
+            // 対応が切れた後でも、本人が現在のメールアドレスを確認済みでログインし直せば統合の対象に戻る
+            var user = await Login(_google, "g-sub", "a@example.com", verified: true);
+            await using (var old = _db.CreateSiblingContext())
+            {
+                await old.EcAuthUsers.IgnoreQueryFilters().Where(u => u.Subject == user.Subject)
+                    .ExecuteUpdateAsync(set => set.SetProperty(u => u.EmailHash, EmailHashUtil.HashEmail("b@example.com")));
+            }
+
+            await using var next = _db.CreateSiblingContext();
+            await LoginOn(next, _google, "g-sub", "b@example.com", verified: true);
+            var line = await LoginOn(next, _line, "l-sub", "b@example.com", verified: true);
+
+            Assert.Equal(user.Subject, line.Subject);
         }
 
         /// <summary>条件付き UPDATE の直前に、別の要求（兄弟 context）がプールを確定させる。</summary>

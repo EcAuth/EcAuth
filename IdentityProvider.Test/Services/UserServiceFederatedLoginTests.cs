@@ -346,6 +346,7 @@ namespace IdentityProvider.Test.Services
                     Subject = subject,
                     EmailHash = hash,
                     EmailVerifiedAt = DateTimeOffset.UtcNow,
+                    VerifiedEmailHash = hash,
                     OrganizationId = OrgId,
                     ClientId = "client-a"
                 });
@@ -390,6 +391,7 @@ namespace IdentityProvider.Test.Services
 
             Assert.Equal(EmailHashUtil.HashEmail("new@example.com"), user.EmailHash);
             Assert.Null(user.EmailVerifiedAt);
+            Assert.Null(user.VerifiedEmailHash);
         }
 
         [Fact]
@@ -399,9 +401,11 @@ namespace IdentityProvider.Test.Services
 
             var verified = await Login(_google, "g-sub", "user@example.com", verified: true);
             Assert.NotNull(verified.EmailVerifiedAt);
+            Assert.Equal(verified.EmailHash, verified.VerifiedEmailHash);
 
             var again = await Login(_google, "g-sub", "user@example.com", verified: false);
             Assert.NotNull(again.EmailVerifiedAt);
+            Assert.Equal(again.EmailHash, again.VerifiedEmailHash);
         }
 
         // ---- 入力の検証 ----

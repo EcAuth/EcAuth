@@ -37,6 +37,13 @@ namespace IdentityProvider.Migrations
                 type: "datetimeoffset",
                 nullable: true);
 
+            migrationBuilder.AddColumn<string>(
+                name: "verified_email_hash",
+                table: "ecauth_user",
+                type: "nvarchar(255)",
+                maxLength: 255,
+                nullable: true);
+
             migrationBuilder.CreateTable(
                 name: "ecauth_user_identity",
                 columns: table => new
@@ -196,6 +203,10 @@ namespace IdentityProvider.Migrations
 
             migrationBuilder.DropColumn(
                 name: "email_verified_at",
+                table: "ecauth_user");
+
+            migrationBuilder.DropColumn(
+                name: "verified_email_hash",
                 table: "ecauth_user");
 
             // 一意制約へは戻さない。この変更の後に作られた重複（メールアドレスの無いユーザーが複数、
