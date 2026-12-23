@@ -168,7 +168,7 @@ namespace IdentityProvider.Test.Models
             });
             await ctx.SaveChangesAsync();
 
-            var saved = await ctx.Clients.FirstOrDefaultAsync(c => c.ClientId == "ecauth-admin-console");
+            var saved = await ctx.Clients.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.ClientId == "ecauth-admin-console");
             Assert.NotNull(saved);
             Assert.Equal(SubjectType.Account, saved.SubjectType);
         }

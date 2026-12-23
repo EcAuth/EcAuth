@@ -207,7 +207,7 @@ namespace IdentityProvider.Test.Services
             otherTenant.SetTenant("callback-host-tenant");
             using var context = TestDbContextHelper.CreateInMemoryContext(_dbName, otherTenant);
             var service = new UserService(context, new Mock<ILogger<UserService>>().Object);
-            var client = await context.Clients.SingleAsync(c => c.Id == _client.Id);
+            var client = await context.Clients.IgnoreQueryFilters().SingleAsync(c => c.Id == _client.Id);
             var provider = await context.OpenIdProviders.IgnoreQueryFilters().SingleAsync(p => p.Id == _google.Id);
 
             var second = await service.ResolveFederatedUserAsync(new IUserService.FederatedLoginRequest
