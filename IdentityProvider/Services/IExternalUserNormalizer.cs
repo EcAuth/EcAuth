@@ -1,22 +1,24 @@
+using System.Text.Json;
 using IdentityProvider.Models;
 
 namespace IdentityProvider.Services
 {
     /// <summary>
-    /// 外部IdPからのユーザー情報を正規化するインターフェース
+    /// 外部 IdP ごとの差（要求するスコープ、userinfo の読み方、sub の払い出し単位）を吸収する（EcAuth#62）。
+    /// 実装は状態を持たない。<see cref="ExternalUserNormalizers"/> が OpenIdProvider の行から選ぶ。
     /// </summary>
     public interface IExternalUserNormalizer
     {
-        /// <summary>
-        /// プロバイダー名を取得
-        /// </summary>
-        string ProviderName { get; }
+        /// <summary>認可リクエストで要求するスコープ（空白区切り）。</summary>
+        string DefaultScopes { get; }
 
         /// <summary>
-        /// 外部IdPのレスポンスからExternalUserInfoに正規化
+        /// <see cref="OpenIdProvider.SubjectNamespace"/> がこの IdP の sub の払い出し単位として正しいか。
         /// </summary>
-        /// <param name="externalResponse">外部IdPからのレスポンスデータ</param>
-        /// <returns>正規化されたユーザー情報</returns>
-        ExternalUserInfo Normalize(dynamic externalResponse);
+        bool IsValidSubjectNamespace(string? subjectNamespace);
+
+        /// <summary>userinfo のレスポンスを正規化する。</summary>
+        /// <exception cref="InvalidOperationException">userinfo が JSON オブジェクトでない、または sub が無い。</exception>
+        ExternalUserInfo Normalize(JsonElement userinfo);
     }
 }

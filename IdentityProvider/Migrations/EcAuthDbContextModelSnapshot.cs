@@ -1167,6 +1167,12 @@ namespace IdentityProvider.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("name");
 
+                    b.Property<string>("ProviderType")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("provider_type");
+
                     b.Property<string>("SubjectNamespace")
                         .HasMaxLength(128)
                         .IsUnicode(false)

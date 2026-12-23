@@ -124,6 +124,16 @@ namespace IdentityProvider.Controllers
                     return BadRequest("Client not found");
                 }
 
+                // 2.2. IdP の種類に合う normalizer を選ぶ。設定が正しくない行では外部 IdP と通信しない
+                var normalizer = ExternalUserNormalizers.Find(identityProvider);
+                if (normalizer == null)
+                {
+                    _logger.LogError(
+                        "Identity provider is misconfigured. Id: {ProviderId}, ProviderType: {ProviderType}, SubjectNamespace: {SubjectNamespace}",
+                        identityProvider.Id, identityProvider.ProviderType, identityProvider.SubjectNamespace);
+                    return BadRequest("Identity provider is misconfigured");
+                }
+
                 // 3. 外部IdPのトークンエンドポイントを呼び出してアクセストークンを取得
                 var tokenResponse = await ExchangeCodeForTokenAsync(identityProvider, code);
                 if (tokenResponse == null || string.IsNullOrEmpty(tokenResponse.AccessToken))
@@ -133,7 +143,7 @@ namespace IdentityProvider.Controllers
                 }
 
                 // 4. 外部IdPのユーザー情報を取得
-                var externalUserInfo = await GetExternalUserInfoAsync(identityProvider, tokenResponse.AccessToken);
+                var externalUserInfo = await GetExternalUserInfoAsync(identityProvider, normalizer, tokenResponse.AccessToken);
                 if (externalUserInfo == null)
                 {
                     _logger.LogError("Failed to get user info from external provider");
@@ -288,21 +298,10 @@ namespace IdentityProvider.Controllers
         }
 
         /// <summary>
-        /// OIDC の <c>email_verified</c> を真偽値として読む。仕様は JSON の boolean だが、
-        /// 文字列 "true" を返す IdP もあるため両方を受け付ける。それ以外（欠落・null・不正値）は false。
-        /// </summary>
-        private static bool IsTrue(object? value) => value switch
-        {
-            JsonElement { ValueKind: JsonValueKind.True } => true,
-            JsonElement { ValueKind: JsonValueKind.String } e => string.Equals(e.GetString(), "true", StringComparison.OrdinalIgnoreCase),
-            bool b => b,
-            _ => false
-        };
-
-        /// <summary>
         /// 外部IdPからユーザー情報を取得
         /// </summary>
-        private async Task<ExternalUserInfo?> GetExternalUserInfoAsync(OpenIdProvider provider, string accessToken)
+        private async Task<ExternalUserInfo?> GetExternalUserInfoAsync(
+            OpenIdProvider provider, IExternalUserNormalizer normalizer, string accessToken)
         {
             try
             {
@@ -321,21 +320,8 @@ namespace IdentityProvider.Controllers
                 }
 
                 var userInfoContent = await response.Content.ReadAsStringAsync();
-                var userInfo = JsonSerializer.Deserialize<Dictionary<string, object>>(userInfoContent);
-
-                if (userInfo == null)
-                {
-                    _logger.LogError("Failed to parse user info response");
-                    return null;
-                }
-
-                return new ExternalUserInfo
-                {
-                    Provider = provider.Name,
-                    Subject = userInfo.ContainsKey("sub") ? userInfo["sub"].ToString() ?? "" : "",
-                    Email = userInfo.ContainsKey("email") ? userInfo["email"].ToString() ?? "" : "",
-                    EmailVerified = userInfo.TryGetValue("email_verified", out var emailVerified) && IsTrue(emailVerified)
-                };
+                using var userInfo = JsonDocument.Parse(userInfoContent);
+                return normalizer.Normalize(userInfo.RootElement);
             }
             catch (Exception ex)
             {

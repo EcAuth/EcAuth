@@ -361,6 +361,37 @@ namespace IdentityProvider.Test.Controllers
             Assert.Equal("invalid_request", GetError(result));
         }
 
+        // ---- IdP の種類（EcAuth#62） ----
+
+        [Theory]
+        [InlineData(null, null, "openid email profile")]
+        [InlineData("google", "google", "openid email profile")]
+        [InlineData("line", "line:123", "openid profile")]
+        [InlineData("yahoojp", "yahoojp:dev-1", "openid email profile")]
+        public async Task Federate_RequestsScopesOfProviderType(string? type, string? subjectNamespace, string expectedScopes)
+        {
+            var provider = await _context.OpenIdProviders.SingleAsync();
+            provider.ProviderType = type;
+            provider.SubjectNamespace = subjectNamespace;
+            await _context.SaveChangesAsync();
+
+            var result = await Federate(ValidChallenge, "S256");
+
+            var redirect = Assert.IsType<RedirectResult>(result);
+            Assert.Equal(expectedScopes, System.Web.HttpUtility.ParseQueryString(new Uri(redirect.Url).Query)["scope"]);
+            Assert.Equal(expectedScopes, (await UnsealStateFrom(result)).Scope);
+        }
+
+        [Fact]
+        public async Task Federate_WithMisconfiguredProvider_ReturnsBadRequest()
+        {
+            var provider = await _context.OpenIdProviders.SingleAsync();
+            provider.ProviderType = "google";
+            await _context.SaveChangesAsync();
+
+            Assert.IsType<BadRequestObjectResult>(await Federate(ValidChallenge, "S256"));
+        }
+
         public void Dispose()
         {
             _context.Dispose();
