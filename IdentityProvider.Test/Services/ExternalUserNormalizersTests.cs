@@ -41,7 +41,12 @@ namespace IdentityProvider.Test.Services
         [InlineData("line", "google")]
         [InlineData("yahoojp", null)]
         [InlineData("yahoojp", "yahoojp:")]
-        public void Find_WithMisconfiguredRow_ReturnsNull(string type, string? subjectNamespace)
+        // 種類の設定漏れ。OIDC 標準の緩い確認条件を使わせない
+        [InlineData(null, "google")]
+        [InlineData(null, "Google ")]
+        [InlineData(null, "line:123")]
+        [InlineData(null, "yahoojp:dev-1")]
+        public void Find_WithMisconfiguredRow_ReturnsNull(string? type, string? subjectNamespace)
         {
             Assert.Null(ExternalUserNormalizers.Find(new OpenIdProvider { ProviderType = type, SubjectNamespace = subjectNamespace }));
         }

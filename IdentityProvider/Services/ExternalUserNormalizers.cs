@@ -29,6 +29,13 @@ namespace IdentityProvider.Services
             return normalizer?.IsValidSubjectNamespace(provider.SubjectNamespace) == true ? normalizer : null;
         }
 
+        /// <summary>種類のある IdP の名前空間か（表記の揺れも設定漏れとみなし、大文字小文字と空白を無視する）。</summary>
+        internal static bool IsReservedNamespace(string subjectNamespace)
+        {
+            var type = subjectNamespace.Split(':', 2)[0].Trim();
+            return ByType.Keys.Contains(type, StringComparer.OrdinalIgnoreCase);
+        }
+
         internal static bool HasPrefixAndValue(string? value, string prefix) =>
             value != null
             && value.StartsWith(prefix, StringComparison.Ordinal)

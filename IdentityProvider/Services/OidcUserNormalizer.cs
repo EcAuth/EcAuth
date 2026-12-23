@@ -11,8 +11,12 @@ namespace IdentityProvider.Services
     {
         public virtual string DefaultScopes => "openid email profile";
 
-        /// <summary>種類が無い行は制限しない（null なら行単位の <c>row:{id}</c> になる）。</summary>
-        public virtual bool IsValidSubjectNamespace(string? subjectNamespace) => true;
+        /// <summary>
+        /// null なら行単位の <c>row:{id}</c> になる。種類のある IdP の名前空間は認めない。種類の設定漏れを
+        /// 通すと、Google などの行にここの緩い確認条件が使われるため。
+        /// </summary>
+        public virtual bool IsValidSubjectNamespace(string? subjectNamespace) =>
+            subjectNamespace == null || !ExternalUserNormalizers.IsReservedNamespace(subjectNamespace);
 
         public ExternalUserInfo Normalize(JsonElement userinfo)
         {
