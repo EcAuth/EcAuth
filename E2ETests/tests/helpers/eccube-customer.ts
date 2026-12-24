@@ -125,6 +125,7 @@ export const eccube4Customer: EcCubeCustomer = {
     page.once('dialog', (dialog) => dialog.accept());
     await page.click('.ecauth-passkey-delete button[type="submit"]');
     await expect(page.locator('#ecauth-passkey-success')).toBeVisible({ timeout: 30000 });
-    await expect(page.locator(PASSKEY_LIST_4)).toHaveCount(0);
+    // 一覧の取得に失敗したときも件数は 0 になるので、空と分かったときだけ出る文で確かめる
+    await expect(page.getByText('登録済みのパスキーはありません。')).toBeVisible();
   },
 };
