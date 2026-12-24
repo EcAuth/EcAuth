@@ -34,7 +34,7 @@ interface Variant {
   label: string;
   /** 申込フォームの ec_cube_version。登録される redirect_uri の分岐に効く */
   ecCubeVersion: '2' | '4';
-  /** 店舗のホスト（= WebAuthn の rp_id）。compose の Caddy が 443 で受ける */
+  /** 店舗のホスト（= WebAuthn の rp_id）。compose の Caddy が受ける */
   shopHost: string | undefined;
   /** プラグインが ecauth_base_url として解決するはずのホスト */
   tenantHost: string | undefined;
@@ -92,7 +92,7 @@ for (const variant of VARIANTS) {
     // 落ちないようにプレースホルダを置く（この値が実際に使われることは無い）。
     const shopHost = variant.shopHost || 'unconfigured.invalid';
     const tenantHost = variant.tenantHost || 'unconfigured.ec-auth.io';
-    // Caddy が 443 で終端するのでポートは付かない。本番と同じ形の URL になる。
+    // 本番と同じ形のポート無しの URL。実際の接続先は playwright.config.ts が Caddy の公開ポートに向ける。
     const shopBaseUrl = `https://${shopHost}`;
     // Organization code はサイトホストから導出される（SignupService.DeriveOrganizationCode）。
     const expectedOrgCode = shopHost.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');

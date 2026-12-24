@@ -57,7 +57,10 @@ services:
       E2E_ECCUBE4_TENANT_HOST: ${E2E_ECCUBE4_TENANT_HOST:?E2E_ECCUBE4_TENANT_HOST が未設定です}
       E2E_ECCUBE2_TENANT_HOST: ${E2E_ECCUBE2_TENANT_HOST:?E2E_ECCUBE2_TENANT_HOST が未設定です}
     ports:
-      - "443:443"
+      # ホスト側では 443 を使わない。CI の runner で 443 が使用中のことがあり、Caddy が起動できない
+      # （address already in use）。ブラウザと curl は接続先だけをこのポートに差し替えるので、
+      # URL は https://{ホスト名} のまま（playwright.config.ts / eccube-e2e.sh）。
+      - "127.0.0.1:${E2E_HTTPS_PORT:-14443}:443"
     volumes:
       - ./docker/e2e/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

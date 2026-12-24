@@ -63,6 +63,12 @@ export default defineConfig({
             '--host-resolver-rules=' + [
               'MAP accounts.ec-auth.io 127.0.0.1',
               'MAP ec-auth.io 127.0.0.1',
+              // - *.test:443: EC-CUBE プラグイン結合 E2E の店舗。ホスト側の 443 は CI の runner で
+              //   使用中のことがあるため、Caddy は別のポートで公開する。URL はポート無しのまま、
+              //   接続先だけを差し替える（ポートは eccube-e2e.sh が渡す）。下の *.test より先に置く。
+              ...(process.env.E2E_HTTPS_PORT
+                ? [`MAP *.test:443 127.0.0.1:${process.env.E2E_HTTPS_PORT}`]
+                : []),
               // - *.test: 申込で作られた顧客 Client を検証する spec が使う疑似サイトホスト
               //   （signup_client_b2b_login.spec.ts）。WebAuthn は rp_id と origin の一致を
               //   要求するため、申込サイトのホスト名で IdP を開けるようにする。

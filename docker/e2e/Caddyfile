@@ -18,7 +18,7 @@
 	# ローカル CA で発行する。*.test / *.ec-auth.io はここでは公開解決できないので
 	# 公開 ACME（Let's Encrypt / ZeroSSL）に出しても必ず失敗する。
 	local_certs
-	# 443 しか publish しないため、80 番での HTTPS リダイレクトは不要。
+	# コンテナの 443 しか publish しないため、80 番での HTTPS リダイレクトは不要。
 	auto_https disable_redirects
 	admin off
 }

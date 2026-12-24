@@ -64,6 +64,7 @@ E2E_ECCUBE4_TENANT_HOST=e2e-${run_id}-shop4-test.ec-auth.io
 E2E_ECCUBE2_TENANT_HOST=e2e-${run_id}-shop2-test.ec-auth.io
 E2E_ECCUBE4_PLUGIN_DIR=${E2E_ECCUBE4_PLUGIN_DIR:-../ec-cube4-ecauth}
 E2E_ECCUBE2_PLUGIN_DIR=${E2E_ECCUBE2_PLUGIN_DIR:-../ec-cube2-ecauth}
+E2E_HTTPS_PORT=${E2E_HTTPS_PORT:-14443}
 EOF
     load_state
 
@@ -94,8 +95,8 @@ EOF
     echo "[eccube-e2e] 準備完了。'$0 test' で Playwright を実行してください。"
 }
 
-# Caddy が 443 で受けるホストを、ホスト側の DNS に手を入れずに叩く。
-# --resolve で名前解決だけを差し替えるので SNI / Host ヘッダは本番同様のまま。
+# Caddy が受けるホストを、ホスト側の DNS に手を入れずに叩く。
+# --connect-to で接続先（E2E_HTTPS_PORT）だけを差し替えるので、URL と SNI / Host ヘッダは本番同様のまま。
 # 証明書は Caddy のローカル CA 発行なので -k で通す（TLS 検証は EC-CUBE 側で行う）。
 wait_for_url() {
     local host="$1" path="$2" label="$3" service="$4"
@@ -103,7 +104,7 @@ wait_for_url() {
 
     echo "[eccube-e2e] Waiting for ${label}: https://${host}${path}"
     for _ in $(seq 1 "${attempts}"); do
-        if curl -sfk --resolve "${host}:443:127.0.0.1" --max-time 10 \
+        if curl -sfk --connect-to "${host}:443:127.0.0.1:${E2E_HTTPS_PORT}" --max-time 10 \
                 -o /dev/null "https://${host}${path}"; then
             echo "[eccube-e2e] ${label} ready"
             return 0
