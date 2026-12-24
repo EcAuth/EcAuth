@@ -33,6 +33,20 @@ namespace IdentityProvider.Services
         Task<EcAuthUser> ResolveFederatedUserAsync(FederatedLoginRequest request);
 
         /// <summary>
+        /// EC-CUBE の会員が解決される先の subject を調べる（書き込まない）。まだ無ければ null。
+        /// 解決の規則は <see cref="ResolveMemberAsync"/> と同じ（EcAuth#602）。
+        /// </summary>
+        Task<string?> FindMemberSubjectAsync(Client client, B2CRegistrationContext member);
+
+        /// <summary>
+        /// EC-CUBE の会員を解決し、無ければ <paramref name="newSubject"/> で作成する（EcAuth#602）。
+        /// 解決順は identity → 確認済みメールアドレスでの統合 → 新規作成。
+        /// 呼び出し元のトランザクションの中で呼ぶ。同じ会員の並行した作成では一意制約違反の
+        /// <see cref="Microsoft.EntityFrameworkCore.DbUpdateException"/> がそのまま届く。
+        /// </summary>
+        Task<EcAuthUser> ResolveMemberAsync(Client client, B2CRegistrationContext member, string newSubject);
+
+        /// <summary>
         /// Subjectでユーザーを取得する
         /// </summary>
         /// <param name="subject">ユーザーのSubject</param>

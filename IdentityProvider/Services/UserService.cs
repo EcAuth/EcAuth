@@ -34,8 +34,7 @@ namespace IdentityProvider.Services
             var login = new ResolvedLogin(
                 ClientId: request.Client.ClientId,
                 OrganizationId: request.Client.OrganizationId.Value,
-                ProviderName: request.Provider.Name,
-                ExternalSubject: request.ExternalSubject,
+                Legacy: new LegacyMappingKey(request.Provider.Name, request.ExternalSubject),
                 IssuerKey: B2CIssuerKey.ForIdp(request.Client.ClientId, request.Provider),
                 ExternalId: ExternalIdHasher.HashCaseSensitive(request.ExternalSubject),
                 EmailHash: HashEmailOrEmpty(request.Email, request.Provider.Name),
@@ -55,15 +54,56 @@ namespace IdentityProvider.Services
             }
         }
 
+        public async Task<string?> FindMemberSubjectAsync(Client client, B2CRegistrationContext member)
+        {
+            var login = ToLogin(client, member);
+            var user = await _context.EcAuthUserIdentities
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(i => i.IssuerKey == login.IssuerKey && i.ExternalId == login.ExternalId)
+                .Select(i => i.EcAuthUser)
+                .FirstOrDefaultAsync();
+            if (user != null)
+            {
+                EnsureSamePool(user, login);
+                return user.Subject;
+            }
+            return (await FindMergeTargetAsync(login))?.Subject;
+        }
+
+        public Task<EcAuthUser> ResolveMemberAsync(Client client, B2CRegistrationContext member, string newSubject)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(newSubject);
+            return ResolveOnceAsync(ToLogin(client, member) with { NewSubject = newSubject });
+        }
+
+        private static ResolvedLogin ToLogin(Client client, B2CRegistrationContext member)
+        {
+            if (client.OrganizationId is not > 0)
+                throw new ArgumentException("Client.OrganizationId must be positive.", nameof(client));
+            return new ResolvedLogin(
+                ClientId: client.ClientId,
+                OrganizationId: client.OrganizationId.Value,
+                Legacy: null,
+                IssuerKey: B2CIssuerKey.ForClient(client.ClientId),
+                ExternalId: member.ExternalId,
+                EmailHash: member.EmailHash,
+                EmailVerified: member.EmailVerified);
+        }
+
+        /// <param name="Legacy">旧 ExternalIdpMapping のキー。ソーシャルログインだけが持つ（会員は旧構造に無い）。</param>
+        /// <param name="NewSubject">新規作成するときの subject。null なら発番する。</param>
         private sealed record ResolvedLogin(
             string ClientId,
             int OrganizationId,
-            string ProviderName,
-            string ExternalSubject,
+            LegacyMappingKey? Legacy,
             string IssuerKey,
             string ExternalId,
             string EmailHash,
-            bool EmailVerified);
+            bool EmailVerified,
+            string? NewSubject = null);
+
+        private sealed record LegacyMappingKey(string ProviderName, string ExternalSubject);
 
         /// <remarks>
         /// テナントのクエリフィルターは使わない（<c>IgnoreQueryFilters</c>）。/v1/auth/callback は
@@ -93,10 +133,10 @@ namespace IdentityProvider.Services
             // 2. identity が無く、旧 ExternalIdpMapping で見つかる → identity を足して返す（遅延移行）。
             // 旧構造は provider 名で区切っており Client 間で衝突しうるため、同じ Organization かつ
             // 同じ Client（backfill で Client を決められなかった null を含む）のユーザーに限る。
-            var mappedUser = await _context.ExternalIdpMappings
+            var mappedUser = login.Legacy == null ? null : await _context.ExternalIdpMappings
                 .IgnoreQueryFilters()
-                .Where(m => m.ExternalProvider == login.ProviderName
-                    && m.ExternalSubject == login.ExternalSubject
+                .Where(m => m.ExternalProvider == login.Legacy.ProviderName
+                    && m.ExternalSubject == login.Legacy.ExternalSubject
                     && m.EcAuthUser != null
                     && m.EcAuthUser.OrganizationId == login.OrganizationId
                     && (m.EcAuthUser.ClientId == null || m.EcAuthUser.ClientId == login.ClientId))
@@ -128,38 +168,22 @@ namespace IdentityProvider.Services
             }
 
             // 3. 確認済みメールアドレスが同じ Client 内の確認済みユーザー 1 人と一致 → 統合
-            if (login.EmailVerified && login.EmailHash.Length > 0)
+            var target = await FindMergeTargetAsync(login);
+            if (target != null)
             {
-                var candidates = await _context.EcAuthUsers
-                    .IgnoreQueryFilters()
-                    .Where(u => u.ClientId == login.ClientId
-                        && u.OrganizationId == login.OrganizationId
-                        && u.EmailHash == login.EmailHash
-                        && u.VerifiedEmailHash == login.EmailHash)
-                    .Take(2)
-                    .ToListAsync();
-                if (candidates.Count == 1)
-                {
-                    var target = candidates[0];
-                    _logger.LogInformation("Linking identity to existing user by verified email. EcAuthSubject: {Subject}, IssuerKey: {IssuerKey}",
-                        target.Subject, login.IssuerKey);
-                    AddIdentity(target, login, now);
-                    await AddLegacyMappingIfFreeAsync(target, login, now);
-                    await _context.SaveChangesAsync();
-                    return target;
-                }
-                if (candidates.Count > 1)
-                {
-                    // 候補が複数あるときは統合しない（どれに足すか決められない）
-                    _logger.LogWarning("Multiple verified users share the email hash; creating a new user. ClientId: {ClientId}", login.ClientId);
-                }
+                _logger.LogInformation("Linking identity to existing user by verified email. EcAuthSubject: {Subject}, IssuerKey: {IssuerKey}",
+                    target.Subject, login.IssuerKey);
+                AddIdentity(target, login, now);
+                await AddLegacyMappingIfFreeAsync(target, login, now);
+                await _context.SaveChangesAsync();
+                return target;
             }
 
             // 4. それ以外 → 新しいユーザーと identity を作る（JIT プロビジョニング）
             var emailVerified = login.EmailVerified && login.EmailHash.Length > 0;
             var newUser = new EcAuthUser
             {
-                Subject = Guid.NewGuid().ToString(),
+                Subject = login.NewSubject ?? Guid.NewGuid().ToString(),
                 EmailHash = login.EmailHash,
                 EmailVerifiedAt = emailVerified ? now : null,
                 VerifiedEmailHash = emailVerified ? login.EmailHash : null,
@@ -176,6 +200,32 @@ namespace IdentityProvider.Services
             _logger.LogInformation("Created B2C user by JIT provisioning. EcAuthSubject: {Subject}, IssuerKey: {IssuerKey}",
                 newUser.Subject, login.IssuerKey);
             return newUser;
+        }
+
+        /// <summary>
+        /// 確認済みメールアドレスで統合する先のユーザー。無いか、1 人に決まらないときは null。
+        /// </summary>
+        private async Task<EcAuthUser?> FindMergeTargetAsync(ResolvedLogin login)
+        {
+            if (!login.EmailVerified || login.EmailHash.Length == 0)
+            {
+                return null;
+            }
+            var candidates = await _context.EcAuthUsers
+                .IgnoreQueryFilters()
+                .Where(u => u.ClientId == login.ClientId
+                    && u.OrganizationId == login.OrganizationId
+                    && u.EmailHash == login.EmailHash
+                    && u.VerifiedEmailHash == login.EmailHash)
+                .Take(2)
+                .ToListAsync();
+            if (candidates.Count > 1)
+            {
+                // 候補が複数あるときは統合しない（どれに足すか決められない）
+                _logger.LogWarning("Multiple verified users share the email hash; creating a new user. ClientId: {ClientId}", login.ClientId);
+                return null;
+            }
+            return candidates.SingleOrDefault();
         }
 
         /// <summary>
@@ -224,9 +274,13 @@ namespace IdentityProvider.Services
         /// </summary>
         private async Task AddLegacyMappingIfFreeAsync(EcAuthUser user, ResolvedLogin login, DateTimeOffset now)
         {
+            if (login.Legacy == null)
+            {
+                return;
+            }
             var taken = await _context.ExternalIdpMappings
                 .IgnoreQueryFilters()
-                .AnyAsync(m => m.ExternalProvider == login.ProviderName && m.ExternalSubject == login.ExternalSubject);
+                .AnyAsync(m => m.ExternalProvider == login.Legacy.ProviderName && m.ExternalSubject == login.Legacy.ExternalSubject);
             if (taken)
             {
                 return;
@@ -234,8 +288,8 @@ namespace IdentityProvider.Services
             _context.ExternalIdpMappings.Add(new ExternalIdpMapping
             {
                 EcAuthSubject = user.Subject,
-                ExternalProvider = login.ProviderName,
-                ExternalSubject = login.ExternalSubject,
+                ExternalProvider = login.Legacy.ProviderName,
+                ExternalSubject = login.Legacy.ExternalSubject,
                 CreatedAt = now,
                 EcAuthUser = user  // Navigation propertyを明示的に設定（EF Core 9マルチテナントフィルタ対応）
             });
