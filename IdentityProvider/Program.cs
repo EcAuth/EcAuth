@@ -95,6 +95,7 @@ builder.Services.AddScoped<IB2BPasskeyService, B2BPasskeyService>();
 
 // B2C パスキー（EcAuth#602）関連サービス
 builder.Services.AddScoped<IB2CPasskeyService, B2CPasskeyService>();
+builder.Services.AddScoped<IB2CMemberService, B2CMemberService>();
 builder.Services.Configure<B2CRateLimitOptions>(
     builder.Configuration.GetSection(B2CRateLimitOptions.SectionName));
 builder.Services.AddSingleton<B2CRateLimiter>();

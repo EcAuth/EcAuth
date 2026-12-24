@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Serialization;
 using Asp.Versioning;
 using Fido2NetLib;
@@ -15,41 +14,33 @@ using Microsoft.EntityFrameworkCore;
 namespace IdentityProvider.Controllers
 {
     /// <summary>
-    /// B2C（EC サイトの顧客）のパスキー API（EcAuth#602）。EC-CUBE プラグインのサーバーから呼ぶ。
-    /// 値はすべて本文で受け取る（client_secret や customer_id を URL に載せるとアクセスログに残りうる）。
+    /// B2C（EC サイトの顧客）のパスキー API（EcAuth#602）。
     /// </summary>
     [Route("v{version:apiVersion}/b2c/passkey")]
-    [ApiController]
     [ApiVersion("1.0")]
-    [NoStore]
-    [RequestSizeLimit(MaxRequestBodyBytes)]
-    [ServiceFilter<B2CRateLimitFilter>]
-    public class B2CPasskeyController : ControllerBase
+    public class B2CPasskeyController : B2CControllerBase
     {
-        private const int MaxRequestBodyBytes = 64 * 1024;
         private const int MaxStateLength = 500;
 
         private readonly IB2CPasskeyService _passkeyService;
         private readonly IAuthorizationCodeService _authorizationCodeService;
-        private readonly EcAuthDbContext _context;
-        private readonly ISecretProtector _secretProtector;
+        private readonly IB2CMemberService _memberService;
         private readonly IConfiguration _configuration;
-        private readonly ILogger<B2CPasskeyController> _logger;
 
         public B2CPasskeyController(
             IB2CPasskeyService passkeyService,
             IAuthorizationCodeService authorizationCodeService,
+            IB2CMemberService memberService,
             EcAuthDbContext context,
             ISecretProtector secretProtector,
             IConfiguration configuration,
             ILogger<B2CPasskeyController> logger)
+            : base(context, secretProtector, logger)
         {
             _passkeyService = passkeyService;
             _authorizationCodeService = authorizationCodeService;
-            _context = context;
-            _secretProtector = secretProtector;
+            _memberService = memberService;
             _configuration = configuration;
-            _logger = logger;
         }
 
         public class RegisterOptionsRequest : IB2CClientRequest
@@ -113,6 +104,12 @@ namespace IdentityProvider.Controllers
             public string? CodeChallengeMethod { get; set; }
             [JsonPropertyName("response")]
             public AuthenticatorAssertionRawResponse Response { get; set; } = null!;
+        }
+
+        public class DeleteRequest : B2CUserController.MemberRequest
+        {
+            [JsonPropertyName("credential_id")]
+            public string CredentialId { get; set; } = string.Empty;
         }
 
         /// <summary>登録のチャレンジを発行する。</summary>
@@ -193,61 +190,38 @@ namespace IdentityProvider.Controllers
             return Ok(new { redirect_url = QueryHelpers.AddQueryString(request.RedirectUri, query) });
         });
 
-        private async Task<IActionResult> HandleAsync(Func<Task<IActionResult>> action)
+        /// <summary>会員のパスキーの一覧。</summary>
+        [HttpPost("list")]
+        public Task<IActionResult> List([FromBody] B2CUserController.MemberRequest request) => HandleAsync(async () =>
         {
-            try
+            var client = await AuthenticateClientAsync(request.ClientId, request.ClientSecret);
+            var (subject, passkeys) = await _memberService.GetPasskeysAsync(client, request.CustomerId);
+            return Ok(new
             {
-                return await action();
-            }
-            catch (B2CPasskeyException ex)
-            {
-                _logger.LogWarning("B2C passkey request rejected. Path: {Path}, Error: {Error}, Message: {Message}",
-                    Request.Path, ex.Error, ex.Message);
-                return StatusCode(ex.StatusCode, new { error = ex.Error, error_description = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error in B2C passkey API. Path: {Path}", Request.Path);
-                return StatusCode(500, new { error = "server_error", error_description = "サーバー内部エラーが発生しました。" });
-            }
-        }
+                subject,
+                passkeys = passkeys.Select(p => new
+                {
+                    credential_id = WebEncoders.Base64UrlEncode(p.CredentialId),
+                    device_name = p.DeviceName,
+                    aa_guid = p.AaGuid,
+                    transports = p.Transports,
+                    created_at = p.CreatedAt,
+                    last_used_at = p.LastUsedAt
+                })
+            });
+        });
 
-        private async Task<Client> AuthenticateClientAsync(string clientId, string clientSecret)
+        /// <summary>会員のパスキーを 1 つ削除する。</summary>
+        [HttpPost("delete")]
+        public Task<IActionResult> Delete([FromBody] DeleteRequest request) => HandleAsync(async () =>
         {
-            var client = await FindClientOrDefaultAsync(clientId);
-            // client_id と client_secret のどちらが違うかは返さない
-            if (client?.ClientSecret == null
-                || string.IsNullOrWhiteSpace(clientSecret)
-                || !await _secretProtector.VerifyAsync(clientSecret, client.ClientSecret))
+            var client = await AuthenticateClientAsync(request.ClientId, request.ClientSecret);
+            if (!await _memberService.DeletePasskeyAsync(client, request.CustomerId, request.CredentialId))
             {
-                throw InvalidClient("クライアント認証に失敗しました。");
+                throw new B2CPasskeyException("not_found", "パスキーが見つかりません。", StatusCodes.Status404NotFound);
             }
-            return EnsureB2C(client);
-        }
-
-        private async Task<Client> FindClientAsync(string clientId) =>
-            EnsureB2C(await FindClientOrDefaultAsync(clientId) ?? throw InvalidClient("クライアントが見つかりません。"));
-
-        private async Task<Client?> FindClientOrDefaultAsync(string clientId)
-        {
-            if (string.IsNullOrWhiteSpace(clientId))
-            {
-                throw InvalidRequest("client_id は必須です。");
-            }
-            var client = await _context.Clients
-                .IgnoreQueryFilters()
-                .ExcludeDeletedOrganizations()
-                .Include(c => c.Organization)
-                .Include(c => c.RedirectUris)
-                .FirstOrDefaultAsync(c => c.ClientId == clientId);
-            Activity.Current?.SetTag("client.id", client?.ClientId);
-            return client;
-        }
-
-        /// <summary>1 サイトに管理者用とお客様用の Client があり（EcAuth#603）、設定で取り違えうる。</summary>
-        private static Client EnsureB2C(Client client) => client.SubjectType == SubjectType.B2C
-            ? client
-            : throw InvalidRequest("この Client ID ではお客様のパスキーを利用できません。お客様用の Client ID を設定してください。");
+            return Ok(new { success = true });
+        });
 
         private void ValidatePkce(AuthenticateVerifyRequest request)
         {
@@ -281,9 +255,5 @@ namespace IdentityProvider.Controllers
             }
         }
 
-        private static B2CPasskeyException InvalidRequest(string message) => new("invalid_request", message);
-
-        private static B2CPasskeyException InvalidClient(string message) =>
-            new("invalid_client", message, StatusCodes.Status401Unauthorized);
     }
 }

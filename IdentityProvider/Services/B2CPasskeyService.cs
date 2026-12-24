@@ -17,8 +17,6 @@ namespace IdentityProvider.Services
         private const string VerifyFailedLogTemplate =
             "B2CPasskey.Verify.Failed: clientId={ClientId} sessionId={SessionId} reason={FailureReason}";
 
-        private const int MaxTextLength = 255;
-
         private readonly EcAuthDbContext _context;
         private readonly IWebAuthnChallengeService _challengeService;
         private readonly IUserService _userService;
@@ -43,15 +41,13 @@ namespace IdentityProvider.Services
             Client client, IB2CPasskeyService.RegistrationOptionsRequest request)
         {
             var rpId = ValidateClientAndRpId(client, request.RpId);
-            var customerId = RequireText(request.CustomerId, "customer_id");
-            var email = RequireText(request.Email, "email");
+            var email = B2CInput.RequireText(request.Email, "email");
             var displayName = string.IsNullOrWhiteSpace(request.DisplayName)
                 ? email
-                : RequireText(request.DisplayName, "display_name");
+                : B2CInput.RequireText(request.DisplayName, "display_name");
 
-            // 接頭辞は EcAuth が付ける（呼び出し元に付けさせると、付け忘れで別の識別子になる）
             var context = new B2CRegistrationContext(
-                ExternalId: ExternalIdHasher.Hash($"customer:{customerId}"),
+                ExternalId: B2CInput.CustomerExternalId(request.CustomerId),
                 EmailHash: EmailHashUtil.HashEmail(email),
                 EmailVerified: request.EmailVerified);
 
@@ -102,8 +98,8 @@ namespace IdentityProvider.Services
         public async Task<IB2CPasskeyService.RegistrationResult> VerifyRegistrationAsync(
             Client client, string sessionId, AuthenticatorAttestationRawResponse response, string? deviceName)
         {
-            deviceName = string.IsNullOrWhiteSpace(deviceName) ? null : RequireText(deviceName, "device_name");
-            var challenge = await TakeChallengeAsync(client, sessionId, "registration");
+            deviceName = string.IsNullOrWhiteSpace(deviceName) ? null : B2CInput.RequireText(deviceName, "device_name");
+            var challenge = await FindRegistrationChallengeAsync(client, sessionId);
             var context = challenge.RegistrationContext!;
             var subject = challenge.Subject!;
 
@@ -128,6 +124,7 @@ namespace IdentityProvider.Services
             {
                 // 壊れた応答は Fido2VerificationException 以外の例外にもなる。ここでは DB に触らないので、
                 // すべて入力の誤りとして扱ってよい。
+                await DeleteChallengeAsync(challenge.Id);
                 throw VerificationFailed(ex, client, sessionId);
             }
 
@@ -146,6 +143,14 @@ namespace IdentityProvider.Services
                 await using var transaction = await _context.Database.BeginTransactionAsync(ct);
                 try
                 {
+                    // 退会とメールアドレス変更は、登録途中のチャレンジを消してから会員を探す。同じ行を保存と
+                    // 同じトランザクションで消すことで、必ずどちらかが先になる。検証より先に消費すると、
+                    // その間に済んだ退会や変更を、この保存が元に戻してしまう。
+                    if (await DeleteChallengeAsync(challenge.Id, ct) == 0)
+                    {
+                        return false;
+                    }
+
                     var user = await _userService.ResolveMemberAsync(client, context, subject);
                     if (user.Subject != subject)
                     {
@@ -179,6 +184,8 @@ namespace IdentityProvider.Services
 
             if (!saved)
             {
+                // ロールバックでチャレンジが戻っているので、改めて消費する
+                await DeleteChallengeAsync(challenge.Id);
                 _logger.LogWarning(VerifyFailedLogTemplate, client.ClientId, sessionId, "registration_conflict");
                 throw new B2CPasskeyException("registration_conflict",
                     "登録の途中で会員の状態が変わりました。もう一度パスキーの登録をやり直してください。",
@@ -282,6 +289,24 @@ namespace IdentityProvider.Services
         private async Task<WebAuthnChallenge> TakeChallengeAsync(Client client, string sessionId, string type)
         {
             var challenge = await _challengeService.TakeChallengeAsync(sessionId, "b2c", type);
+            return EnsureIssuedTo(client, sessionId, challenge);
+        }
+
+        /// <summary>登録のチャレンジを消費せずに読む。消費は保存と同じトランザクションで行う。</summary>
+        private async Task<WebAuthnChallenge> FindRegistrationChallengeAsync(Client client, string sessionId)
+        {
+            var challenge = await _context.WebAuthnChallenges
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.SessionId == sessionId && c.UserType == "b2c" && c.Type == "registration");
+            return EnsureIssuedTo(client, sessionId, challenge?.IsExpired == true ? null : challenge);
+        }
+
+        private Task<int> DeleteChallengeAsync(int id, CancellationToken ct = default) =>
+            _context.WebAuthnChallenges.IgnoreQueryFilters().Where(c => c.Id == id).ExecuteDeleteAsync(ct);
+
+        private WebAuthnChallenge EnsureIssuedTo(Client client, string sessionId, WebAuthnChallenge? challenge)
+        {
             if (challenge == null || challenge.ClientId != client.Id)
             {
                 _logger.LogWarning(VerifyFailedLogTemplate, client.ClientId, sessionId,
@@ -298,26 +323,12 @@ namespace IdentityProvider.Services
                 throw new B2CPasskeyException("invalid_request", "この Client ID では利用できません。");
             }
             // ドメイン名は大文字小文字を区別しない（RFC 4343）。ブラウザが返す小文字に揃える。
-            rpId = RequireText(rpId, "rp_id").ToLowerInvariant();
+            rpId = B2CInput.RequireText(rpId, "rp_id").ToLowerInvariant();
             if (!client.AllowedRpIds.Contains(rpId, StringComparer.OrdinalIgnoreCase))
             {
                 throw new B2CPasskeyException("invalid_request", $"rp_id が許可されていません: {rpId}");
             }
             return rpId;
-        }
-
-        private static string RequireText(string? value, string name)
-        {
-            var trimmed = value?.Trim();
-            if (string.IsNullOrEmpty(trimmed))
-            {
-                throw new B2CPasskeyException("invalid_request", $"{name} は必須です。");
-            }
-            if (trimmed.Length > MaxTextLength)
-            {
-                throw new B2CPasskeyException("invalid_request", $"{name} は {MaxTextLength} 文字以内で指定してください。");
-            }
-            return trimmed;
         }
 
         private B2CPasskeyException NotForThisSite(Client client, string sessionId, string reason)
