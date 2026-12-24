@@ -820,4 +820,4 @@ EcAuth#521 の `B2BPasskeyService.SyncExternalIdIfChangedAsync` は `EnsureIdent
 `DbInitializer` は `RequiredMigration` が適用済みならシーダーを走らせるため、旧マイグレーション名の
 ままだと表が無い環境で INSERT に到達し、起動初期化が落ちる。
 
-詳細と実例は [マイグレーションのデプロイ順序 runbook](https://github.com/EcAuth/EcAuthDocs/blob/main/html/migration-deploy-runbook.html)（EcAuthDocs）を参照。
+詳細と実例は [マイグレーションのデプロイ順序 runbook](https://github.com/EcAuth/EcAuthDocs/blob/main/src/content/docs/migration-deploy-runbook.md)（EcAuthDocs）を参照。
