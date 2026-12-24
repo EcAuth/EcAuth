@@ -128,6 +128,7 @@ namespace IdentityProvider.Controllers
                     // 値そのものは返さず、設定済みかどうかだけを返す（UI のマスク表示用）。
                     has_secret = !string.IsNullOrEmpty(c.ClientSecret),
                     app_name = c.AppName,
+                    subject_type = SubjectTypeName(c),
                     is_sandbox = c.Organization?.IsSandbox ?? false,
                     organization_code = c.Organization?.Code,
                     organization_name = c.Organization?.Name,
@@ -367,6 +368,10 @@ namespace IdentityProvider.Controllers
                 .Where(c => c.OrganizationId != null && orgIds.Contains(c.OrganizationId.Value))
                 .ToListAsync();
 
+            var clientsByOrganization = organizations.ToDictionary(
+                o => o.Id,
+                o => clients.Where(c => c.OrganizationId == o.Id).OrderBy(c => c.Id).ToList());
+
             var roleBySubject = managed.ToDictionary(m => m.OrganizationId, m => m.Role);
 
             var result = organizations.Select(o => new
@@ -378,8 +383,7 @@ namespace IdentityProvider.Controllers
                 parent_organization_id = o.ParentOrganizationId,
                 role = roleBySubject.TryGetValue(o.Id, out var role) ? role : null,
                 created_at = o.CreatedAt,
-                clients = clients
-                    .Where(c => c.OrganizationId == o.Id)
+                clients = clientsByOrganization[o.Id]
                     .Select(c => new
                     {
                         id = c.Id,
@@ -387,6 +391,13 @@ namespace IdentityProvider.Controllers
                         // 値そのものは返さない（一覧に secret を載せない方針。RevealSecret を使う）。
                         has_secret = !string.IsNullOrEmpty(c.ClientSecret),
                         app_name = c.AppName,
+                        // b2b = 管理画面用、b2c = フロント用（EcAuth#603）。
+                        subject_type = SubjectTypeName(c),
+                        // 管理画面用 Client に対応するフロント用 Client の id（無ければ null）と、追加できるか。
+                        customer_client_id = c.SubjectType == SubjectType.B2B
+                            ? _provisioning.FindCustomerClient(c, clientsByOrganization[o.Id])?.Id
+                            : null,
+                        can_add_customer_client = _provisioning.CanAddCustomerClient(c, clientsByOrganization[o.Id]),
                         redirect_uris = c.RedirectUris.Select(r => r.Uri).ToArray(),
                         allowed_rp_ids = c.AllowedRpIds.ToArray(),
                         created_at = c.CreatedAt
@@ -397,13 +408,15 @@ namespace IdentityProvider.Controllers
             // 上限（max_sites）の単位は本番 Organization 配下の Client 数（EcAuthDocs#121 項目 3）。
             // 1 Organization に複数のサイト（Client）がぶら下がるようになったため、Organization 数では
             // 「1 組織に 10 サイト」を止められない。サンドボックス Org 配下の Client は数えない。
+            // フロント用（B2C）は管理画面用と対で 1 サイトなので数えない（EcAuth#603）。
             var productionOrgIds = organizations.Where(o => !o.IsSandbox).Select(o => o.Id).ToHashSet();
 
             return Ok(new
             {
                 organizations = result,
                 max_sites = maxSites,
-                production_site_count = clients.Count(c => productionOrgIds.Contains(c.OrganizationId!.Value))
+                production_site_count = clients.Count(c => c.SubjectType != SubjectType.B2C
+                    && productionOrgIds.Contains(c.OrganizationId!.Value))
             });
         }
 
@@ -608,14 +621,8 @@ namespace IdentityProvider.Controllers
                     is_sandbox = provisioned.Organization.IsSandbox,
                     parent_organization_id = provisioned.Organization.ParentOrganizationId,
                     created_at = provisioned.Organization.CreatedAt,
-                    client = new
-                    {
-                        id = provisioned.Client.Id,
-                        client_id = provisioned.Client.ClientId,
-                        has_secret = !string.IsNullOrEmpty(provisioned.Client.ClientSecret),
-                        redirect_uris = provisioned.Client.RedirectUris!.Select(r => r.Uri).ToArray(),
-                        allowed_rp_ids = provisioned.Client.AllowedRpIds.ToArray()
-                    }
+                    client = ClientSummary(provisioned.Client),
+                    customer_client = ClientSummary(provisioned.CustomerClient)
                 });
 
             return await _context.ExecuteInRetryableUnitAsync<IActionResult>(async (isRetry, cancellationToken) =>
@@ -660,14 +667,18 @@ namespace IdentityProvider.Controllers
                         if (alreadyCreated != null)
                         {
                             await transaction.RollbackAsync(cancellationToken);
-                            var existingClient = await _context.Clients
+                            var existingClients = await _context.Clients
                                 .IgnoreQueryFilters()
                                 .Include(c => c.RedirectUris)
-                                .FirstAsync(c => c.OrganizationId == alreadyCreated.Id, cancellationToken);
+                                .Where(c => c.OrganizationId == alreadyCreated.Id)
+                                .ToListAsync(cancellationToken);
                             _logger.LogWarning(
                                 "前回の試行がコミット済みだったためサイト追加を成功として扱います: Subject={Subject}, OrganizationId={OrganizationId}, Code={Code}",
                                 subject, alreadyCreated.Id, alreadyCreated.Code);
-                            return CreatedResponse(new ProvisionedSite(alreadyCreated, existingClient));
+                            return CreatedResponse(new ProvisionedSite(
+                                alreadyCreated,
+                                existingClients.First(c => c.SubjectType == SubjectType.B2B),
+                                existingClients.First(c => c.SubjectType == SubjectType.B2C)));
                         }
                     }
 
@@ -1005,6 +1016,115 @@ namespace IdentityProvider.Controllers
         }
 
         /// <summary>
+        /// POST /v1/account/clients/{id}/customer-client
+        /// 管理画面用（B2B）の Client に対応する、フロント用（B2C）の Client を追加する（EcAuth#603）。
+        ///
+        /// <para>
+        /// 新しい申込・サイト追加では両方が作られる。この API は、それより前に作られたサイトのためのもの。
+        /// 設定は管理画面用の Client から写すので、入力は要らない。フロント用は管理画面用と対で
+        /// 1 サイトなので、<c>account.max_sites</c> の枠は使わない。
+        /// </para>
+        /// </summary>
+        [HttpPost("clients/{id:int}/customer-client")]
+        public async Task<IActionResult> AddCustomerClient(int id)
+        {
+            var (source, subject, failure) = await ResolveOwnedClientAsync(id, "add customer client");
+            if (failure != null)
+            {
+                return failure;
+            }
+
+            if (source!.SubjectType != SubjectType.B2B)
+            {
+                return InvalidInput(
+                    "invalid_client_type",
+                    "お客様ログイン用の Client は、管理者ログイン用の Client に対して追加します。",
+                    "id");
+            }
+
+            var organizationId = source.OrganizationId!.Value;
+            var organizationCode = await _context.Organizations
+                .IgnoreQueryFilters()
+                .Where(o => o.Id == organizationId)
+                .Select(o => o.Code)
+                .FirstAsync(HttpContext.RequestAborted);
+            // 試行の外で採番し、再試行をまたいで固定する（AddClient と同じ理由）。
+            var clientId = _provisioning.NewCustomerClientId(organizationCode);
+
+            return await _context.ExecuteInRetryableUnitAsync<IActionResult>(async (isRetry, cancellationToken) =>
+            {
+                await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+                // サイト構成を変える他の操作と同じアカウント行をロックする。二重クリックで 2 件できるのと、
+                // 削除中のサイトに Client を足すのを防ぐ。
+                var lockedAccount = await LockAccountForUpdateAsync(subject!, cancellationToken);
+                var lockedManaged = await _accountService.GetManagedOrganizationsAsync(subject!);
+                if (lockedAccount == null || !lockedManaged.Any(m => m.OrganizationId == organizationId))
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return NotFound(new
+                    {
+                        error = "not_found",
+                        error_description = "対象の Client が見つかりません。"
+                    });
+                }
+
+                var organizationClients = await _context.Clients
+                    .IgnoreQueryFilters()
+                    .Include(c => c.RedirectUris)
+                    .Where(c => c.OrganizationId == organizationId)
+                    .ToListAsync(cancellationToken);
+
+                // 前回の試行がコミット済みで、応答だけが接続断で失われた場合。
+                var alreadyCreated = isRetry
+                    ? organizationClients.FirstOrDefault(c => c.ClientId == clientId)
+                    : null;
+                if (alreadyCreated != null)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return Created($"/v1/account/organizations/{organizationId}", ClientSummary(alreadyCreated));
+                }
+
+                var lockedSource = organizationClients.First(c => c.Id == id);
+                if (!_provisioning.CanAddCustomerClient(lockedSource, organizationClients))
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return Conflict(new
+                    {
+                        error = "customer_client_already_exists",
+                        error_description = "お客様ログイン用の Client は既に登録されています。",
+                        field = "id"
+                    });
+                }
+
+                var client = await _provisioning.AddCustomerClientAsync(
+                    lockedSource, organizationCode, clientId, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+
+                _logger.LogInformation(
+                    "フロント用 Client を追加しました: Subject={Subject}, OrganizationId={OrganizationId}, SourceClientDbId={SourceClientDbId}, ClientId={ClientId}",
+                    subject, organizationId, id, client.ClientId);
+
+                return Created($"/v1/account/organizations/{organizationId}", ClientSummary(client));
+            }, HttpContext.RequestAborted);
+        }
+
+        /// <summary>
+        /// 作成した Client の応答。client_secret は返さない（UI は reveal で 1 件ずつ取得する）。
+        /// </summary>
+        private static object ClientSummary(Client client) => new
+        {
+            id = client.Id,
+            client_id = client.ClientId,
+            subject_type = SubjectTypeName(client),
+            has_secret = !string.IsNullOrEmpty(client.ClientSecret),
+            redirect_uris = client.RedirectUris.Select(r => r.Uri).ToArray(),
+            allowed_rp_ids = client.AllowedRpIds.ToArray()
+        };
+
+        private static string SubjectTypeName(Client client) => client.SubjectType.ToString().ToLowerInvariant();
+
+        /// <summary>
         /// POST /v1/account/organizations/{id}/delete
         /// サイトを論理削除する。
         ///
@@ -1206,6 +1326,7 @@ namespace IdentityProvider.Controllers
         /// <summary>
         /// 管理下の本番 Organization 配下にある Client の数を返す。<c>account.max_sites</c> の単位
         /// （EcAuthDocs#121 項目 3）。サンドボックス Organization 配下の Client は数えない。
+        /// フロント用（B2C）も、管理画面用と対で 1 サイトなので数えない（EcAuth#603）。
         /// 管理下 Org（<paramref name="managedOrgIds"/>）は削除済みを含まない前提
         /// （<see cref="IAccountService.GetManagedOrganizationsAsync"/> が除外する）。
         /// **上限判定に使うときは Account 行のロック下で呼ぶこと。**
@@ -1221,6 +1342,7 @@ namespace IdentityProvider.Controllers
                 .IgnoreQueryFilters()
                 .CountAsync(c => c.OrganizationId != null
                     && managedOrgIds.Contains(c.OrganizationId.Value)
+                    && c.SubjectType != SubjectType.B2C
                     && !c.Organization!.IsSandbox,
                     ct);
         }

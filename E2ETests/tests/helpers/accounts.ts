@@ -205,12 +205,14 @@ export async function fetchSignupClient(
   const clients = (await listResponse.json()).clients as Array<{
     id: number;
     client_id: string;
+    subject_type: string;
     organization_code: string;
     redirect_uris: string[];
     allowed_rp_ids: string[];
   }>;
 
-  const client = clients.find((c) => c.organization_code === organizationCode);
+  // 申込は管理画面用（b2b）とフロント用（b2c）の 2 件を作る（EcAuth#603）。ここで使うのは管理画面用。
+  const client = clients.find((c) => c.organization_code === organizationCode && c.subject_type === 'b2b');
   if (!client) {
     throw new Error(
       `organization_code=${organizationCode} の Client が見つかりません` +

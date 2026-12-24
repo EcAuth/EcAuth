@@ -89,12 +89,13 @@ namespace IdentityProvider.Services
             IReadOnlyCollection<int>? ownedOrganizationIds = null);
 
         /// <summary>
-        /// Organization / RsaKeyPair / AccountOrganization を作成し、最初の Client を
-        /// <see cref="AddClientAsync"/> で追加する。
+        /// Organization / RsaKeyPair / AccountOrganization を作成し、最初の Client を 2 件追加する。
+        /// 管理画面用（B2B）は <see cref="AddClientAsync"/>、フロント用（B2C）は
+        /// <see cref="AddCustomerClientAsync"/> で作る（EcAuth#603）。
         ///
         /// <para>
         /// トランザクション管理は呼び出し側の責務。本メソッドは Organization の Id 採番のために
-        /// 途中で <c>SaveChanges</c> を 2 回呼ぶため、失敗時にロールバックしたい場合は
+        /// 途中で <c>SaveChanges</c> を複数回呼ぶため、失敗時にロールバックしたい場合は
         /// 呼び出し側でトランザクションを張ること。
         /// </para>
         /// </summary>
@@ -148,6 +149,51 @@ namespace IdentityProvider.Services
             CancellationToken ct = default);
 
         /// <summary>
+        /// 管理画面用（B2B）の Client に対応する、フロント用（B2C）の Client を追加する（EcAuth#603）。
+        /// 1 サイトは管理画面用とフロント用の Client を 1 件ずつ持つ（EcAuthDocs#122）。
+        ///
+        /// <para>
+        /// アプリ名・redirect_uri・allowed_rp_ids は <paramref name="source"/> の値を写す。フロントと
+        /// 管理画面は同じサイトなので、URL を入力し直させると食い違いのもとになる。
+        /// 既に対応する Client があるかは確かめない（<see cref="CanAddCustomerClient"/>）。
+        /// トランザクション管理は呼び出し側の責務。
+        /// </para>
+        /// </summary>
+        /// <param name="source">管理画面用の Client（RedirectUris を読み込み済みのもの）。</param>
+        /// <param name="organizationCode">所属 Organization の組織コード。client_id の導出に使う。</param>
+        /// <param name="clientId">
+        /// 使う client_id。<c>null</c> なら <see cref="NewCustomerClientId"/> で採番する。再試行される単位から
+        /// 呼ぶ場合に試行の外で固定する理由は <see cref="AddClientAsync"/> と同じ。
+        /// </param>
+        /// <param name="ct">キャンセルトークン。</param>
+        Task<Client> AddCustomerClientAsync(
+            Client source,
+            string organizationCode,
+            string? clientId = null,
+            CancellationToken ct = default);
+
+        /// <summary>
+        /// <paramref name="source"/>（管理画面用）に対応するフロント用 Client を返す。無ければ null。
+        /// 対応は redirect_uri が 1 つでも一致することで判定する（作成時に写した値が手掛かりになる）。
+        /// </summary>
+        /// <param name="source">管理画面用の Client（RedirectUris を読み込み済みのもの）。</param>
+        /// <param name="organizationClients">同じ Organization の全 Client（同上）。</param>
+        Client? FindCustomerClient(Client source, IReadOnlyCollection<Client> organizationClients);
+
+        /// <summary>
+        /// <paramref name="source"/> に対応するフロント用 Client を追加できるか。
+        /// redirect_uri を後から変えると対応が判定できなくなるため、フロント用の件数が
+        /// 管理画面用の件数に達していないことも条件にする（件数が際限なく増えるのを防ぐ）。
+        /// </summary>
+        bool CanAddCustomerClient(Client source, IReadOnlyCollection<Client> organizationClients);
+
+        /// <summary>
+        /// フロント用（B2C）の client_id を採番する（<c>ec-{組織コード}-front-{GUID}</c>）。
+        /// 管理画面用と見た目で区別でき、設定欄に貼り付けた後でも取り違えに気づける。
+        /// </summary>
+        string NewCustomerClientId(string organizationCode);
+
+        /// <summary>
         /// 新しい client_id を採番する（<c>ec-{組織コード}-{GUID}</c>）。
         /// GUID 付きなのでグローバルに衝突せず、<c>IX_client_client_id</c> のユニークインデックスで
         /// 担保される。<see cref="AddClientAsync"/> の再試行を冪等にするため、呼び出し側が
@@ -176,5 +222,7 @@ namespace IdentityProvider.Services
         string Code, string Host, string BaseUrl, bool IsSandbox, string Field);
 
     /// <summary>払い出し結果。client_secret は暗号化済みの値が入っている。</summary>
-    public sealed record ProvisionedSite(Organization Organization, Client Client);
+    /// <param name="Client">管理画面用（B2B）の Client。</param>
+    /// <param name="CustomerClient">フロント用（B2C）の Client。</param>
+    public sealed record ProvisionedSite(Organization Organization, Client Client, Client CustomerClient);
 }
