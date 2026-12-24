@@ -60,9 +60,11 @@ namespace IdentityProvider.Services
             var externalId = B2CInput.CustomerExternalId(customerId);
             var emailHash = EmailHashUtil.HashEmail(B2CInput.RequireText(email, "email"));
 
-            // 登録の途中なら、古いメールアドレスのまま完了して「確認済み」に戻るのを防ぐ
+            // 登録の途中なら、古いメールアドレスのまま完了して「確認済み」に戻るのを防ぐ。
+            // 登録が保存中なら、その完了を待ってから下の更新に進む。
+            var sameEmail = JsonProperty(nameof(B2CRegistrationContext.EmailHash), emailHash);
             await PendingRegistrationsOf(client, externalId)
-                .Where(c => !c.RegistrationContextJson!.Contains(emailHash))
+                .Where(c => !c.RegistrationContextJson!.Contains(sameEmail))
                 .ExecuteDeleteAsync();
 
             var subject = await FindSubjectAsync(client, externalId);
@@ -87,6 +89,7 @@ namespace IdentityProvider.Services
                 await using var transaction = await _context.Database.BeginTransactionAsync(ct);
 
                 // 残すと、退会の後に登録が完了してユーザーが復活しうる。まだユーザーが無い会員の分もここで消える。
+                // 登録が保存中なら、その完了を待ってから会員を探す。
                 await PendingRegistrationsOf(client, externalId).ExecuteDeleteAsync(ct);
 
                 var subject = await FindSubjectAsync(client, externalId);
@@ -95,6 +98,13 @@ namespace IdentityProvider.Services
                     await transaction.CommitAsync(ct);
                     return "not_found";
                 }
+
+                // 同じユーザーに付いた 2 人の会員が同時に退会すると、互いに相手が残っていると見て、どちらも
+                // ユーザーを消さない。先に行をロックして 1 件ずつ処理する。
+                await _context.EcAuthUsers
+                    .IgnoreQueryFilters()
+                    .Where(u => u.Subject == subject)
+                    .ExecuteUpdateAsync(set => set.SetProperty(u => u.UpdatedAt, DateTimeOffset.UtcNow), ct);
 
                 // 退会の通知が遅れている間に同じ人が再入会すると、確認済みメールアドレスの一致で、
                 // 1 人のユーザーに新旧の会員が付く。古い退会の再送で現役の会員を消さない。
@@ -147,11 +157,19 @@ namespace IdentityProvider.Services
                 .IgnoreQueryFilters()
                 .Where(c => c.EcAuthSubject == subject && c.ClientId == client.Id);
 
-        /// <summary>external_id は 64 文字の hex なので、JSON の中を部分一致で探しても別の会員に当たらない。</summary>
-        private IQueryable<WebAuthnChallenge> PendingRegistrationsOf(Client client, string externalId) =>
-            _context.WebAuthnChallenges
+        private IQueryable<WebAuthnChallenge> PendingRegistrationsOf(Client client, string externalId)
+        {
+            var sameMember = JsonProperty(nameof(B2CRegistrationContext.ExternalId), externalId);
+            return _context.WebAuthnChallenges
                 .IgnoreQueryFilters()
                 .Where(c => c.UserType == "b2c" && c.ClientId == client.Id
-                    && c.RegistrationContextJson != null && c.RegistrationContextJson.Contains(externalId));
+                    && c.RegistrationContextJson != null && c.RegistrationContextJson.Contains(sameMember));
+        }
+
+        /// <summary>
+        /// <see cref="WebAuthnChallenge.RegistrationContextJson"/> の中の 1 項目。値だけで探すと、
+        /// ほかの項目に同じハッシュが入ったときに取り違える。
+        /// </summary>
+        private static string JsonProperty(string name, string value) => $"\"{name}\":\"{value}\"";
     }
 }

@@ -347,13 +347,13 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
       await page.goto(`https://${siteHost}/`);
       return page;
     };
-    const registerOptions = async (id: string) => {
+    const registerOptions = async (id: string, email = `customer-${id}@example.test`) => {
       const options = await post('passkey/register/options', {
         client_id: customer.clientId,
         client_secret: customer.clientSecret,
         rp_id: customer.rpId,
         customer_id: id,
-        email: `customer-${id}@example.test`,
+        email,
         email_verified: true,
         display_name: 'E2E Customer',
       });
@@ -520,7 +520,7 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
       const deleted = await asMember('users/delete', customerId);
       expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
 
-      expect(await userinfoStatus()).toBeGreaterThanOrEqual(400);
+      expect(await userinfoStatus()).toBe(401);
       const { result } = await login(customerPage, generatePkcePair().codeChallenge);
       expect(result.status).toBe(400);
       expect(result.body.error).toBe('unknown_credential');
@@ -528,6 +528,39 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
       // プラグインは失敗時に再送するので、何度呼んでも成功する
       expect((await asMember('users/delete', customerId)).status).toBe(200);
       await asMember('users/delete', `${customerId}-race`);
+    });
+
+    test('同じ人の新旧の会員が同時に退会しても、データが残らない', async ({ browser }) => {
+      // 確認済みメールアドレスが同じなので、2 つの会員番号が 1 人のユーザーに付く
+      const ids = [`${customerId}-old`, `${customerId}-new`];
+      const email = `rejoin-${customerId}@example.test`;
+      const contexts: BrowserContext[] = [];
+      try {
+        const pages: Page[] = [];
+        const subjects: string[] = [];
+        for (const id of ids) {
+          const deviceContext = await browser.newContext({ ignoreHTTPSErrors: true });
+          contexts.push(deviceContext);
+          await deviceContext.credentials.install();
+          const page = await openShop(deviceContext);
+          pages.push(page);
+          const { session_id, options } = await registerOptions(id, email);
+          const verified = await registerVerify(session_id, await runCreateCeremony(page, options));
+          expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+          subjects.push(verified.body.subject);
+        }
+        expect(subjects[1]).toBe(subjects[0]);
+
+        const deleted = await Promise.all(ids.map((id) => asMember('users/delete', id)));
+        expect(deleted.map((d) => d.status), JSON.stringify(deleted.map((d) => d.body))).toEqual([200, 200]);
+
+        for (const page of pages) {
+          const { result } = await login(page, generatePkcePair().codeChallenge);
+          expect(result.body.error).toBe('unknown_credential');
+        }
+      } finally {
+        await Promise.all(contexts.map((c) => c.close()));
+      }
     });
   });
 });

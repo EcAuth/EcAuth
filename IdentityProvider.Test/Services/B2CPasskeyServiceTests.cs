@@ -201,6 +201,8 @@ namespace IdentityProvider.Test.Services
             using var db = _db.CreateSiblingContext();
             Assert.Single(await db.EcAuthUsers.ToListAsync());
             Assert.Equal([1], (await db.B2CPasskeyCredentials.SingleAsync()).CredentialId);
+            // 保存しなかったときも、チャレンジは使い終わりにする
+            Assert.Empty(await db.WebAuthnChallenges.ToListAsync());
         }
 
         [Fact]
@@ -222,6 +224,51 @@ namespace IdentityProvider.Test.Services
 
             Assert.DoesNotContain("内部の詳細", ex.Message);
             Assert.Empty(await _db.CreateSiblingContext().WebAuthnChallenges.ToListAsync());
+        }
+
+        /// <summary>検証の途中（保存の前）に、別の要求で会員が変わる。</summary>
+        private void DuringVerification(Func<B2CMemberService, Task> change) =>
+            _fido2.Setup(f => f.MakeNewCredentialAsync(It.IsAny<MakeNewCredentialParams>(), It.IsAny<CancellationToken>()))
+                .Returns(async () =>
+                {
+                    await change(new B2CMemberService(_db.CreateSiblingContext(), NullLogger<B2CMemberService>.Instance));
+                    return new RegisteredPublicKeyCredential { Id = _credentialId, PublicKey = [9] };
+                });
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)] // まだユーザーが無い会員
+        public async Task Register_MemberWithdrawsDuringVerification_DoesNotBringBackData(bool alreadyRegistered)
+        {
+            if (alreadyRegistered)
+            {
+                await RegisterAsync(1);
+            }
+            var options = await OptionsAsync();
+            _credentialId = [2];
+            DuringVerification(members => members.DeleteMemberAsync(_client, "1"));
+
+            var ex = await Assert.ThrowsAsync<B2CPasskeyException>(() => VerifyAsync(options.SessionId));
+
+            Assert.Equal(409, ex.StatusCode);
+            using var db = _db.CreateSiblingContext();
+            Assert.Empty(await db.EcAuthUsers.ToListAsync());
+            Assert.Empty(await db.B2CPasskeyCredentials.ToListAsync());
+        }
+
+        [Fact]
+        public async Task Register_EmailChangesDuringVerification_KeepsNewEmailUnverified()
+        {
+            await RegisterAsync(1, verified: true);
+            var options = await OptionsAsync(verified: true);
+            _credentialId = [2];
+            DuringVerification(members => members.ChangeEmailAsync(_client, "1", "new@example.com"));
+
+            var ex = await Assert.ThrowsAsync<B2CPasskeyException>(() => VerifyAsync(options.SessionId));
+
+            Assert.Equal(409, ex.StatusCode);
+            var user = await _db.CreateSiblingContext().EcAuthUsers.SingleAsync();
+            Assert.Equal((EmailHashUtil.HashEmail("new@example.com"), null), (user.EmailHash, user.VerifiedEmailHash));
         }
 
         [Fact]

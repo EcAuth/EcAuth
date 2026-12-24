@@ -206,6 +206,18 @@ namespace IdentityProvider.Test.Services
             await Service().ChangeEmailAsync(_client, "404", Email);
 
         [Fact]
+        public async Task DeleteMember_DoesNotCancelRegistrationWhoseEmailLooksLikeTheMember()
+        {
+            // メールアドレスと会員番号は同じ関数でハッシュ化するので、値だけで探すと取り違える
+            _db.Context.WebAuthnChallenges.Add(Pending("2", _client, email: "customer:1"));
+            await _db.Context.SaveChangesAsync();
+
+            await Service().DeleteMemberAsync(_client, "1");
+
+            Assert.Equal(1, (await RowsAsync())["challenge"]);
+        }
+
+        [Fact]
         public async Task CustomerId_IsRequired()
         {
             var ex = await Assert.ThrowsAsync<B2CPasskeyException>(() => Service().DeleteMemberAsync(_client, " "));
