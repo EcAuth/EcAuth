@@ -110,6 +110,19 @@ jobs:
         run: |
           cd IdentityProvider
           dotnet ef migrations script --idempotent --output ../migration.sql
+
+          # 最新のマイグレーションが適用されたことを、スクリプトの最後で確かめる。
+          # 別のステップから接続すると、sql-action が一時的に許可した runner の IP が既に消されていて、
+          # 適用は済んでいるのに接続を拒否されることがある。
+          LATEST_MIGRATION_ID=$(ls -1 Migrations/*.cs | grep -v Designer | grep -v Snapshot | sed 's/.*\///; s/\.cs$//' | sort | tail -1)
+          cat >> ../migration.sql <<SQL
+
+          IF NOT EXISTS (SELECT 1 FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'${LATEST_MIGRATION_ID}')
+              THROW 50000, 'Migration ${LATEST_MIGRATION_ID} was not applied', 1;
+          PRINT 'Migration verification passed: ${LATEST_MIGRATION_ID}';
+          GO
+          SQL
+
           echo "Generated migration script:"
           cat ../migration.sql
 
@@ -142,17 +155,8 @@ jobs:
         with:
           connection-string: ${{ steps.connection.outputs.connection_string }}
           path: ./migration.sql
-
-      - name: Verify migration applied
-        if: ${{ (inputs.dry_run || false) != true }}
-        run: |
-          # マイグレーションファイル名からDB接続なしで最新のMigrationIdを取得
-          LATEST_MIGRATION=$(ls -1 IdentityProvider/Migrations/*.cs | grep -v Designer | grep -v Snapshot | sed 's/.*\///' | sed 's/_.*//' | sort | tail -1)
-          LATEST_MIGRATION_ID=$(ls -1 IdentityProvider/Migrations/${LATEST_MIGRATION}_*.cs | grep -v Designer | sed 's/.*\///' | sed 's/\.cs$//')
-          echo "Latest migration: ${LATEST_MIGRATION_ID}"
-          sqlcmd -S "tcp:${SQL_HOST},1433" -d "${SQL_DATABASE}" -U "${SQL_USERNAME}" -P "${SQL_PASSWORD}" -C -b -Q \
-            "IF NOT EXISTS (SELECT 1 FROM [__EFMigrationsHistory] WHERE [MigrationId] = '${LATEST_MIGRATION_ID}') THROW 50000, 'Migration ${LATEST_MIGRATION_ID} was not applied', 1;"
-          echo "Migration verification passed: ${LATEST_MIGRATION_ID} exists in __EFMigrationsHistory"
+          # sqlcmd は既定では SQL のエラーが起きても続行し、終了コード 0 を返す。最初のエラーで止めて失敗させる
+          arguments: -b
 
       - name: Dry run - Skip migration apply
         if: ${{ (inputs.dry_run || false) == true }}
