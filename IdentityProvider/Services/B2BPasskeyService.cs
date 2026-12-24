@@ -107,6 +107,8 @@ namespace IdentityProvider.Services
             if (client.OrganizationId == null)
                 throw new InvalidOperationException($"Client has no associated Organization: {request.ClientId}");
 
+            EnsureNotCustomerClient(client);
+
             // RP ID検証（ドメイン名は大文字小文字を区別しない: RFC 4343）
             if (!client.AllowedRpIds.Contains(rpId, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"RpId is not allowed for this client: {rpId}");
@@ -637,6 +639,8 @@ namespace IdentityProvider.Services
             if (client.OrganizationId == null)
                 throw new InvalidOperationException($"Client has no associated Organization: {request.ClientId}");
 
+            EnsureNotCustomerClient(client);
+
             // RP ID検証（ドメイン名は大文字小文字を区別しない: RFC 4343）
             if (!client.AllowedRpIds.Contains(rpId, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"RpId is not allowed for this client: {rpId}");
@@ -1160,6 +1164,20 @@ namespace IdentityProvider.Services
         #endregion
 
         #region Helper Methods
+
+        /// <summary>
+        /// お客様ログイン用（B2C）の Client を拒否する（EcAuth#602）。1 サイトに管理者用とお客様用の
+        /// 2 つの Client があり（EcAuth#603）、管理画面の設定に取り違えて入力されうる。
+        /// 受け付けると管理者のパスキーが B2C の Client に登録され、トークン交換で初めて失敗する。
+        /// </summary>
+        private static void EnsureNotCustomerClient(Client client)
+        {
+            if (client.SubjectType == SubjectType.B2C)
+            {
+                throw new InvalidOperationException(
+                    "お客様ログイン用の Client ID では管理者のパスキーを利用できません。管理者ログイン用の Client ID を設定してください。");
+            }
+        }
 
         private static AuthenticatorTransport[]? ParseTransports(string? transportsJson)
         {

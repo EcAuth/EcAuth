@@ -72,6 +72,25 @@ namespace IdentityProvider.Models
                 : JsonSerializer.Serialize(value);
         }
 
+        /// <summary>
+        /// B2C の登録チャレンジで、register/verify まで保存する会員の情報（JSON）。それ以外では null。
+        /// 内容は <see cref="B2CRegistrationContext"/>（ハッシュだけで、平文の個人情報は入れない）。
+        /// </summary>
+        [Column("registration_context")]
+        [MaxLength(500)]
+        public string? RegistrationContextJson { get; set; }
+
+        [NotMapped]
+        public B2CRegistrationContext? RegistrationContext
+        {
+            get => RegistrationContextJson == null
+                ? null
+                : JsonSerializer.Deserialize<B2CRegistrationContext>(RegistrationContextJson);
+            set => RegistrationContextJson = value == null
+                ? null
+                : JsonSerializer.Serialize(value);
+        }
+
         [Column("expires_at")]
         [Required]
         public DateTimeOffset ExpiresAt { get; set; } = DateTimeOffset.UtcNow;

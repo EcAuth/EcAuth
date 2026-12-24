@@ -29,6 +29,7 @@ namespace IdentityProvider.Models
         public DbSet<B2BUser> B2BUsers { get; set; }
         public DbSet<B2BUserIdentity> B2BUserIdentities { get; set; }
         public DbSet<B2BPasskeyCredential> B2BPasskeyCredentials { get; set; }
+        public DbSet<B2CPasskeyCredential> B2CPasskeyCredentials { get; set; }
         public DbSet<WebAuthnChallenge> WebAuthnChallenges { get; set; }
         public DbSet<AccountOrganization> AccountOrganizations { get; set; }
         public DbSet<MagicLoginToken> MagicLoginTokens { get; set; }
@@ -216,6 +217,10 @@ namespace IdentityProvider.Models
             modelBuilder.Entity<B2BPasskeyCredential>()
                 .HasQueryFilter(c => c.B2BUser != null && c.B2BUser.Organization != null && c.B2BUser.Organization.TenantName == _tenantService.TenantName && c.B2BUser.Organization.DeletedAt == null);
 
+            // B2CPasskeyCredential テナントフィルター（EcAuthUser経由）
+            modelBuilder.Entity<B2CPasskeyCredential>()
+                .HasQueryFilter(c => c.EcAuthUser != null && c.EcAuthUser.Organization != null && c.EcAuthUser.Organization.TenantName == _tenantService.TenantName && c.EcAuthUser.Organization.DeletedAt == null);
+
             // B2BUserIdentity テナントフィルター（B2BUser経由）
             modelBuilder.Entity<B2BUserIdentity>()
                 .HasQueryFilter(i => i.B2BUser != null && i.B2BUser.Organization != null && i.B2BUser.Organization.TenantName == _tenantService.TenantName && i.B2BUser.Organization.DeletedAt == null);
@@ -278,6 +283,24 @@ namespace IdentityProvider.Models
             // 移行期間中は nullable で、リリース 4 で NOT NULL 化する。削除挙動は Client を参照する
             // 他エンティティ（AuthorizationCode / AccessToken / WebAuthnChallenge）と揃えて Restrict。
             modelBuilder.Entity<B2BPasskeyCredential>()
+                .HasOne(c => c.Client)
+                .WithMany()
+                .HasForeignKey(c => c.ClientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // B2CPasskeyCredential 関連の設定（EcAuth#602）。退会でユーザーを消すとパスキーも消える。
+            modelBuilder.Entity<B2CPasskeyCredential>()
+                .HasOne(c => c.EcAuthUser)
+                .WithMany()
+                .HasForeignKey(c => c.EcAuthSubject)
+                .HasPrincipalKey(u => u.Subject)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<B2CPasskeyCredential>()
+                .HasIndex(c => c.CredentialId)
+                .IsUnique();
+
+            modelBuilder.Entity<B2CPasskeyCredential>()
                 .HasOne(c => c.Client)
                 .WithMany()
                 .HasForeignKey(c => c.ClientId)
