@@ -7,6 +7,7 @@ import {
   eccube2Admin,
   installBrowserDiagnostics,
 } from '../helpers/eccube-admin';
+import { EcCubeCustomer, eccube4Customer } from '../helpers/eccube-customer';
 
 /**
  * EC-CUBE のプラグインを実際に動かして、申込から管理画面ログインまでを 1 本で通す。
@@ -25,6 +26,8 @@ import {
  *   4. パスキーを登録
  *   5. ログアウト
  *   6. パスキーでログインし、管理画面ホームに到達する
+ *   7. お客様用の client_id / client_secret を保存し、会員がマイページで登録したパスキーで
+ *      店舗にログインする（お客様用の設定欄を持つ版のプラグインだけ）
  *
  * 実行には compose.e2e-eccube.yaml で起動した EC-CUBE が必要。ホスト名は
  * E2ETests/scripts/eccube-e2e.sh up が採番して環境変数で渡す。未設定なら skip する。
@@ -41,6 +44,8 @@ interface Variant {
   /** プラグインが redirect_uri として送るパス */
   callbackPath: string;
   admin: EcCubeAdmin;
+  /** 店舗側のパスキーに対応していない系では未設定 */
+  customer?: EcCubeCustomer;
 }
 
 const VARIANTS: Variant[] = [
@@ -52,6 +57,7 @@ const VARIANTS: Variant[] = [
     // EcAuthCallbackController の @Route("/ecauth/callback")
     callbackPath: '/ecauth/callback',
     admin: eccube4Admin,
+    customer: eccube4Customer,
   },
   {
     label: 'EC-CUBE 2系',
@@ -214,6 +220,48 @@ for (const variant of VARIANTS) {
       // 一致を意味する。ズレていれば authenticate/verify が 400 を返し、
       // コールバックにも管理画面ホームにも到達しない（EcAuth#481 の再現条件）。
       await variant.admin.passkeyLogin(page, shopBaseUrl);
+    });
+
+    const customer = variant.customer;
+    if (!customer) {
+      return;
+    }
+
+    test('会員がパスキーを登録し、パスキーで店舗にログインする', async ({ browser }) => {
+      test.setTimeout(180000);
+      test.skip(
+        !(await customer.isSupported(page, shopBaseUrl)),
+        'このプラグインの版にはお客様用の設定欄がないためスキップ'
+      );
+
+      const client = await fetchSignupClient(apiAccounts, baseUrl, accessToken, expectedOrgCode, 'b2c');
+      expect(client.redirectUris).toContain(`${shopBaseUrl}${variant.callbackPath}`);
+      expect(client.allowedRpIds).toContain(shopHost);
+
+      const customerEmail = `customer-${expectedOrgCode}@e2e.ec-auth.io`;
+      const customerPassword = 'E2ePassword12345';
+      await customer.saveClientCredentials(page, shopBaseUrl, client.clientId, client.clientSecret);
+      await customer.createCustomer(page, shopBaseUrl, customerEmail, customerPassword);
+
+      // 管理者のパスキーと rp_id が同じなので、認証器を分ける。分けないと、店舗のログインで
+      // 管理者のパスキーが選ばれることがある。
+      const customerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+      try {
+        await customerContext.credentials.install();
+        await installBrowserDiagnostics(customerContext);
+        const customerPage = await customerContext.newPage();
+        customerPage.on('console', (msg) => console.log(`[customer:${msg.type()}] ${msg.text()}`));
+        customerPage.on('pageerror', (err) => console.log(`[customer pageerror] ${err.message}`));
+
+        await customer.login(customerPage, shopBaseUrl, customerEmail, customerPassword);
+        await customer.registerPasskey(customerPage, shopBaseUrl, customerPassword);
+        await customer.logout(customerPage, shopBaseUrl);
+        await customer.passkeyLogin(customerPage, shopBaseUrl);
+        await customer.reauthenticate(customerPage, shopBaseUrl);
+        await customer.deletePasskey(customerPage, shopBaseUrl);
+      } finally {
+        await customerContext.close();
+      }
     });
   });
 }
