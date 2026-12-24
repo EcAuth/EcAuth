@@ -331,10 +331,11 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
     let customerContext: BrowserContext;
     let customerPage: Page;
     let customerSubject: string;
+    let customerAccessToken: string;
     const customerId = `e2e-${runSuffix}`;
 
     const post = async (path: string, data: Record<string, unknown>) => {
-      const response = await apiTenant.post(`${tenantApiBaseUrl}/v1/b2c/passkey/${path}`, { data });
+      const response = await apiTenant.post(`${tenantApiBaseUrl}/v1/b2c/${path}`, { data });
       const text = await response.text();
       return { status: response.status(), body: text ? JSON.parse(text) : {} };
     };
@@ -347,7 +348,7 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
       return page;
     };
     const registerOptions = async (id: string) => {
-      const options = await post('register/options', {
+      const options = await post('passkey/register/options', {
         client_id: customer.clientId,
         client_secret: customer.clientSecret,
         rp_id: customer.rpId,
@@ -360,15 +361,24 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
       return options.body;
     };
     const registerVerify = (sessionId: string, response: unknown) =>
-      post('register/verify', {
+      post('passkey/register/verify', {
         client_id: customer.clientId,
         client_secret: customer.clientSecret,
         session_id: sessionId,
         device_name: 'E2E Phone',
         response,
       });
+    // 会員を指定して呼ぶ API（一覧・削除・メールアドレス変更・退会）
+    const asMember = (path: string, id: string, extra: Record<string, unknown> = {}) =>
+      post(path, { client_id: customer.clientId, client_secret: customer.clientSecret, customer_id: id, ...extra });
+    const userinfoStatus = async () =>
+      (
+        await apiTenant.get(`${tenantApiBaseUrl}/v1/userinfo`, {
+          headers: { Authorization: `Bearer ${customerAccessToken}` },
+        })
+      ).status();
     const login = async (page: Page, codeChallenge: string) => {
-      const options = await post('authenticate/options', { client_id: customer.clientId, rp_id: customer.rpId });
+      const options = await post('passkey/authenticate/options', { client_id: customer.clientId, rp_id: customer.rpId });
       expect(options.status, JSON.stringify(options.body)).toBe(200);
       expect(options.body.options.allowCredentials ?? []).toEqual([]);
       const verifyRequest = {
@@ -380,7 +390,7 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
         code_challenge_method: 'S256',
         response: await runGetCeremony(page, options.body.options),
       };
-      return { verifyRequest, result: await post('authenticate/verify', verifyRequest) };
+      return { verifyRequest, result: await post('passkey/authenticate/verify', verifyRequest) };
     };
 
     test.beforeAll(async ({ browser }) => {
@@ -418,7 +428,7 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
       const redirectUrl = new URL(result.body.redirect_url);
       expect(redirectUrl.searchParams.get('state')).toBe('customer-state');
 
-      expect((await post('authenticate/verify', verifyRequest)).status).toBe(400);
+      expect((await post('passkey/authenticate/verify', verifyRequest)).status).toBe(400);
 
       const token = await apiTenant.post(`${tenantApiBaseUrl}/v1/token`, {
         form: {
@@ -432,7 +442,8 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
         },
       });
       expect(token.status(), await token.text()).toBe(200);
-      const idToken = (await token.json()).id_token as string;
+      const { id_token: idToken, access_token } = await token.json();
+      customerAccessToken = access_token;
       expect(JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString()).sub).toBe(customerSubject);
     });
 
@@ -467,7 +478,7 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
     });
 
     test('Client ID の取り違えと大きすぎる本文を拒否する', async () => {
-      const adminOnB2C = await post('authenticate/options', { client_id: clientId, rp_id: customer.rpId });
+      const adminOnB2C = await post('passkey/authenticate/options', { client_id: clientId, rp_id: customer.rpId });
       expect(adminOnB2C.status).toBe(400);
 
       const customerOnB2B = await apiTenant.post(`${tenantApiBaseUrl}/v1/b2b/passkey/authenticate/options`, {
@@ -479,6 +490,44 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
         data: { client_id: customer.clientId, rp_id: 'a'.repeat(70 * 1024) },
       });
       expect(tooLarge.status()).toBe(413);
+    });
+
+    test('会員のパスキーを一覧し、その会員のものだけを削除できる', async () => {
+      const list = await asMember('passkey/list', customerId);
+      expect(list.status, JSON.stringify(list.body)).toBe(200);
+      expect(list.body.subject).toBe(customerSubject);
+      expect(list.body.passkeys).toHaveLength(1);
+      expect(list.body.passkeys[0].device_name).toBe('E2E Phone');
+      expect(list.body.passkeys[0].last_used_at).toBeTruthy();
+
+      const raceId = `${customerId}-race`;
+      const target = (await asMember('passkey/list', raceId)).body.passkeys[0].credential_id as string;
+      expect((await asMember('passkey/delete', customerId, { credential_id: target })).status).toBe(404);
+      expect((await asMember('passkey/delete', raceId, { credential_id: target })).status).toBe(200);
+      expect((await asMember('passkey/list', raceId)).body.passkeys).toHaveLength(0);
+    });
+
+    test('メールアドレスを変えても、同じ会員としてログインできる', async () => {
+      const changed = await asMember('users/email', customerId, { email: `changed-${customerId}@example.test` });
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+      const { result } = await login(customerPage, generatePkcePair().codeChallenge);
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+    });
+
+    test('退会すると、発行済みのトークンもパスキーも使えなくなる', async () => {
+      expect(await userinfoStatus()).toBe(200);
+
+      const deleted = await asMember('users/delete', customerId);
+      expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
+
+      expect(await userinfoStatus()).toBeGreaterThanOrEqual(400);
+      const { result } = await login(customerPage, generatePkcePair().codeChallenge);
+      expect(result.status).toBe(400);
+      expect(result.body.error).toBe('unknown_credential');
+
+      // プラグインは失敗時に再送するので、何度呼んでも成功する
+      expect((await asMember('users/delete', customerId)).status).toBe(200);
+      await asMember('users/delete', `${customerId}-race`);
     });
   });
 });

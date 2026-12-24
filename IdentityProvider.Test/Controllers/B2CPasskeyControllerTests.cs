@@ -28,7 +28,9 @@ namespace IdentityProvider.Test.Controllers
         private readonly EcAuthDbContext _context = TestDbContextHelper.CreateInMemoryContext();
         private readonly Mock<IB2CPasskeyService> _service = new();
         private readonly Mock<IAuthorizationCodeService> _codes = new();
+        private readonly Mock<IB2CMemberService> _members = new();
         private readonly B2CPasskeyController _controller;
+        private readonly B2CUserController _userController;
 
         public B2CPasskeyControllerTests()
         {
@@ -49,8 +51,12 @@ namespace IdentityProvider.Test.Controllers
                 .ReturnsAsync((string plain, string stored, CancellationToken _) => plain == stored);
             _codes.Setup(c => c.GenerateAuthorizationCodeAsync(It.IsAny<IAuthorizationCodeService.AuthorizationCodeRequest>()))
                 .ReturnsAsync(new AuthorizationCode { Code = "abc" });
-            _controller = new B2CPasskeyController(_service.Object, _codes.Object, _context, protector.Object,
+            _controller = new B2CPasskeyController(_service.Object, _codes.Object, _members.Object, _context, protector.Object,
                 new ConfigurationBuilder().Build(), NullLogger<B2CPasskeyController>.Instance)
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+            _userController = new B2CUserController(_members.Object, _context, protector.Object, NullLogger<B2CUserController>.Instance)
             {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
@@ -117,18 +123,30 @@ namespace IdentityProvider.Test.Controllers
         [InlineData("B2C", "", 401, "invalid_client")]
         [InlineData("missing", "secret", 401, "invalid_client")]
         [InlineData("B2B", "secret", 400, "invalid_request")]
-        public async Task Register_RequiresB2CClientSecret(string clientId, string secret, int expected, string error)
+        public async Task ServerApis_RequireB2CClientSecret(string clientId, string secret, int expected, string error)
         {
             foreach (var result in new[]
             {
                 await _controller.RegisterOptions(new() { ClientId = clientId, ClientSecret = secret }),
-                await _controller.RegisterVerify(new() { ClientId = clientId, ClientSecret = secret })
+                await _controller.RegisterVerify(new() { ClientId = clientId, ClientSecret = secret }),
+                await _controller.List(new() { ClientId = clientId, ClientSecret = secret }),
+                await _controller.Delete(new() { ClientId = clientId, ClientSecret = secret }),
+                await _userController.ChangeEmail(new() { ClientId = clientId, ClientSecret = secret }),
+                await _userController.Delete(new() { ClientId = clientId, ClientSecret = secret })
             })
             {
                 var (status, body) = Read(result);
                 Assert.Equal((expected, error), (status, body.GetProperty("error").GetString()));
             }
             _service.VerifyNoOtherCalls();
+            _members.VerifyNoOtherCalls();
+        }
+
+        [Fact]
+        public async Task Delete_PasskeyOfNoOne_ReturnsNotFound()
+        {
+            var (status, body) = Read(await _controller.Delete(new() { ClientId = "B2C", ClientSecret = "secret", CustomerId = "1", CredentialId = "AQ" }));
+            Assert.Equal((404, "not_found"), (status, body.GetProperty("error").GetString()));
         }
 
         [Fact]
