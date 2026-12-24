@@ -191,7 +191,8 @@ export async function fetchSignupClient(
   api: APIRequestContext,
   baseUrl: string,
   accessToken: string,
-  organizationCode: string
+  organizationCode: string,
+  subjectType: 'b2b' | 'b2c' = 'b2b'
 ): Promise<SignupClient> {
   const headers = { Authorization: `Bearer ${accessToken}` };
 
@@ -211,11 +212,11 @@ export async function fetchSignupClient(
     allowed_rp_ids: string[];
   }>;
 
-  // 申込は管理画面用（b2b）とフロント用（b2c）の 2 件を作る（EcAuth#603）。ここで使うのは管理画面用。
-  const client = clients.find((c) => c.organization_code === organizationCode && c.subject_type === 'b2b');
+  // 申込は管理画面用（b2b）とフロント用（b2c）の 2 件を作る（EcAuth#603）。
+  const client = clients.find((c) => c.organization_code === organizationCode && c.subject_type === subjectType);
   if (!client) {
     throw new Error(
-      `organization_code=${organizationCode} の Client が見つかりません` +
+      `organization_code=${organizationCode} subject_type=${subjectType} の Client が見つかりません` +
         `（取得できたのは ${clients.map((c) => c.organization_code).join(', ') || '(なし)'}）`
     );
   }
