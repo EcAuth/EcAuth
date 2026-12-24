@@ -23,7 +23,7 @@ namespace IdentityProvider.Services
             public string UserType { get; set; } = string.Empty;
 
             /// <summary>
-            /// ユーザーSubject（B2B登録・B2C認証では必須、B2B認証・B2C登録ではnull許容）
+            /// ユーザーSubject（B2B 登録と B2C 登録では必須、認証では null 許容）
             /// </summary>
             public string? Subject { get; set; }
 
@@ -44,6 +44,11 @@ namespace IdentityProvider.Services
             /// 空リストは「allowCredentials を空で発行した」ことの記録で、Step 5 は適用されない。
             /// </summary>
             public IReadOnlyList<string>? AllowedCredentialIds { get; set; }
+
+            /// <summary>
+            /// B2C の登録で、register/verify まで保存する会員の情報。B2C の登録では必須で、それ以外では指定できない。
+            /// </summary>
+            public B2CRegistrationContext? RegistrationContext { get; set; }
         }
 
         /// <summary>
@@ -87,6 +92,16 @@ namespace IdentityProvider.Services
         /// <param name="sessionId">セッションID</param>
         /// <returns>削除に成功した場合true</returns>
         Task<bool> ConsumeChallengeAsync(string sessionId);
+
+        /// <summary>
+        /// チャレンジを取り出して消費する（EcAuth#602）。検証より先に呼び、結果にかかわらず 1 回で使い切る。
+        /// 同じ session_id の要求が同時に来ても、チャレンジを受け取れるのは 1 つだけ。
+        /// </summary>
+        /// <param name="sessionId">セッション ID</param>
+        /// <param name="userType">"b2b" または "b2c"。違う種別のチャレンジは消費しない</param>
+        /// <param name="type">"registration" または "authentication"。違う種別のチャレンジは消費しない</param>
+        /// <returns>チャレンジ。無い、期限切れ、種別違い、別の要求が先に消費した場合は null</returns>
+        Task<WebAuthnChallenge?> TakeChallengeAsync(string sessionId, string userType, string type);
 
         /// <summary>
         /// 期限切れチャレンジをクリーンアップする

@@ -113,6 +113,7 @@ namespace IdentityProvider.Services
                 CodeChallengeMethod = string.IsNullOrEmpty(request.CodeChallenge)
                     ? null
                     : (string.IsNullOrEmpty(request.CodeChallengeMethod) ? "S256" : request.CodeChallengeMethod),
+                AuthMethod = request.AuthMethod,
                 ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(request.ExpirationMinutes),
                 IsUsed = false,
                 CreatedAt = DateTimeOffset.UtcNow

@@ -124,6 +124,7 @@ builder.Services.AddScoped<IMagicLinkService, MagicLinkService>();
 builder.Services.AddScoped<IPasskeyRegistrationTokenService, PasskeyRegistrationTokenService>();
 // 期限切れトークン（マジックリンク / パスキー登録トークン）の日次クリーンアップ（既定の保持期間 7 日）
 builder.Services.AddHostedService<MagicLinkCleanupService>();
+builder.Services.AddHostedService<WebAuthnChallengeCleanupService>();
 
 // 課金（EcAuthDocs#119）。フラグは既定 false なので、配線しなければ課金 API / Webhook は 404 のまま。
 // Stripe の API キー等は StripeGateway がテナント別設定（Stripe:SecretKey:{tenant}）から読む。
