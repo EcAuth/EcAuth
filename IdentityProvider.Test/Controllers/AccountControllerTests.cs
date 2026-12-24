@@ -76,6 +76,7 @@ namespace IdentityProvider.Test.Controllers
             });
             _context.Clients.Add(new Client
             {
+                SubjectType = SubjectType.B2B,
                 Id = clientDbId,
                 ClientId = clientId,
                 ClientSecret = secret, // PlaintextSecretProtector 使用のため平文パススルー
@@ -636,6 +637,7 @@ namespace IdentityProvider.Test.Controllers
             _context.Clients.Add(new Client
             {
                 Id = 11,
+                SubjectType = SubjectType.B2B,
                 ClientId = "client-prod-wp",
                 ClientSecret = "secret-wp",
                 AppName = "shop1 WordPress",
@@ -867,6 +869,118 @@ namespace IdentityProvider.Test.Controllers
 
         // ---- 既存 Organization への Client 追加 ----
 
+        // ---- フロント用（B2C）Client の追加（EcAuth#603）----
+
+        private async Task SeedRedirectUri(int clientId, string uri)
+        {
+            var client = await _context.Clients.IgnoreQueryFilters().Include(c => c.RedirectUris)
+                .SingleAsync(c => c.Id == clientId);
+            client.RedirectUris.Add(new RedirectUri { Uri = uri });
+            await _context.SaveChangesAsync();
+        }
+
+        [Fact]
+        public async Task CreateOrganization_CreatesCustomerClientThatDoesNotCountTowardLimit()
+        {
+            await SeedAccount(maxSites: 2);
+            await SeedOrgWithClient(1, "shop1", false, 10, "client-prod", "secret");
+            AuthenticateAsOwnerOf((1, "shop1"));
+
+            var created = Assert.IsType<CreatedResult>(await _controller.CreateOrganization(
+                new AccountController.CreateOrganizationDto { SiteUrl = "https://shop2.example.jp" }));
+
+            var admin = GetProp(created.Value!, "client");
+            var customer = GetProp(created.Value!, "customer_client");
+            Assert.Equal("b2b", (string)GetProp(admin, "subject_type"));
+            Assert.Equal("b2c", (string)GetProp(customer, "subject_type"));
+            Assert.Null(customer.GetType().GetProperty("client_secret"));
+
+            // 本番サイトは shop1 と shop2 の 2 件。フロント用の Client は数えない。
+            var newOrgId = (int)GetProp(created.Value!, "id");
+            AuthenticateAsOwnerOf((1, "shop1"), (newOrgId, "shop2-example-jp"));
+            var ok = Assert.IsType<OkObjectResult>(await _controller.GetOrganizations());
+            Assert.Equal(2, (int)GetProp(ok.Value!, "production_site_count"));
+        }
+
+        [Fact]
+        public async Task AddCustomerClient_CopiesSettingsAndIsReportedInList()
+        {
+            // 上限に達していても追加できる（枠を使わない）。
+            await SeedAccount(maxSites: 1);
+            await SeedOrgWithClient(1, "shop1", false, 10, "client-prod", "secret",
+                allowedRpIds: new[] { "shop1.example.jp" });
+            await SeedRedirectUri(10, "https://shop1.example.jp/ecauth/callback");
+            AuthenticateAsOwnerOf((1, "shop1"));
+
+            var before = GetOrganizationList(Assert.IsType<OkObjectResult>(await _controller.GetOrganizations()).Value).Single();
+            var beforeClient = ((IEnumerable<object>)GetProp(before, "clients")).Single();
+            Assert.True((bool)GetProp(beforeClient, "can_add_customer_client"));
+            Assert.Null(beforeClient.GetType().GetProperty("customer_client_id")!.GetValue(beforeClient));
+
+            var created = Assert.IsType<CreatedResult>(await _controller.AddCustomerClient(10));
+
+            Assert.StartsWith("ec-shop1-front-", (string)GetProp(created.Value!, "client_id"));
+            Assert.Equal("b2c", (string)GetProp(created.Value!, "subject_type"));
+            Assert.Null(created.Value!.GetType().GetProperty("client_secret"));
+            Assert.Equal(new[] { "https://shop1.example.jp/ecauth/callback" },
+                (string[])GetProp(created.Value!, "redirect_uris"));
+            Assert.Equal(new[] { "shop1.example.jp" }, (string[])GetProp(created.Value!, "allowed_rp_ids"));
+
+            var after = GetOrganizationList(Assert.IsType<OkObjectResult>(await _controller.GetOrganizations()).Value).Single();
+            var clients = ((IEnumerable<object>)GetProp(after, "clients")).ToList();
+            var admin = clients.Single(c => (string)GetProp(c, "subject_type") == "b2b");
+            Assert.False((bool)GetProp(admin, "can_add_customer_client"));
+            Assert.Equal((int)GetProp(created.Value!, "id"), (int)GetProp(admin, "customer_client_id"));
+        }
+
+        [Fact]
+        public async Task AddCustomerClient_Twice_ReturnsConflict_EvenAfterRedirectUriChanged()
+        {
+            await SeedAccount();
+            await SeedOrgWithClient(1, "shop1", false, 10, "client-prod", "secret");
+            await SeedRedirectUri(10, "https://shop1.example.jp/ecauth/callback");
+            AuthenticateAsOwnerOf((1, "shop1"));
+            Assert.IsType<CreatedResult>(await _controller.AddCustomerClient(10));
+
+            Assert.IsType<ConflictObjectResult>(await _controller.AddCustomerClient(10));
+
+            // コールバック URL を変えて対応が読み取れなくなっても、件数で止まる。
+            var source = await _context.Clients.IgnoreQueryFilters().Include(c => c.RedirectUris).SingleAsync(c => c.Id == 10);
+            source.RedirectUris.Single().Uri = "https://shop1.example.jp/moved/ecauth/callback";
+            await _context.SaveChangesAsync();
+
+            var conflict = Assert.IsType<ConflictObjectResult>(await _controller.AddCustomerClient(10));
+            Assert.Equal("customer_client_already_exists", (string)GetProp(conflict.Value!, "error"));
+            Assert.Equal(2, await _context.Clients.IgnoreQueryFilters().CountAsync(c => c.OrganizationId == 1));
+        }
+
+        [Fact]
+        public async Task AddCustomerClient_SourceIsCustomerClient_ReturnsInvalidClientType()
+        {
+            await SeedAccount();
+            await SeedOrgWithClient(1, "shop1", false, 10, "client-prod", "secret");
+            await SeedRedirectUri(10, "https://shop1.example.jp/ecauth/callback");
+            AuthenticateAsOwnerOf((1, "shop1"));
+            var created = Assert.IsType<CreatedResult>(await _controller.AddCustomerClient(10));
+
+            var result = Assert.IsType<UnprocessableEntityObjectResult>(
+                await _controller.AddCustomerClient((int)GetProp(created.Value!, "id")));
+
+            Assert.Equal("invalid_client_type", (string)GetProp(result.Value!, "error"));
+        }
+
+        [Fact]
+        public async Task AddCustomerClient_NotManagedClient_ReturnsNotFound()
+        {
+            await SeedAccount();
+            await SeedOrgWithClient(1, "shop1", false, 10, "client-prod", "secret");
+            await SeedOrgWithClient(9, "other", false, 90, "client-other", "secret");
+            AuthenticateAsOwnerOf((1, "shop1"));
+
+            Assert.IsType<NotFoundObjectResult>(await _controller.AddCustomerClient(90));
+            Assert.Equal(1, await _context.Clients.IgnoreQueryFilters().CountAsync(c => c.OrganizationId == 9));
+        }
+
         private static AccountController.AddClientDto AddClientBody(
             string siteUrl, string? version = null, string? appName = null) =>
             new() { SiteUrl = siteUrl, EcCubeVersion = version, AppName = appName };
@@ -1018,6 +1132,7 @@ namespace IdentityProvider.Test.Controllers
             // 同じ本番 Org に既に 2 件目の Client がある（= 本番 Client 数 2 で上限）。
             _context.Clients.Add(new Client
             {
+                SubjectType = SubjectType.B2B,
                 Id = 11,
                 ClientId = "client-1-wp",
                 ClientSecret = "secret",
@@ -1338,7 +1453,7 @@ namespace IdentityProvider.Test.Controllers
             var eccube = clients.Single(c => (string)GetProp(c, "client_id") == "client-prod");
             Assert.Equal(2, (int)GetProp(eccube, "monthly_active_users"));      // 請求値
             Assert.Equal(0, (int)GetProp(eccube, "registered_b2b_users"));
-            Assert.Equal("b2c", GetProp(eccube, "subject_type"));               // シードの既定値
+            Assert.Equal("b2b", GetProp(eccube, "subject_type"));
             var wordpress = clients.Single(c => (string)GetProp(c, "client_id") == "client-prod-wp");
             Assert.Equal(1, (int)GetProp(wordpress, "monthly_active_users"));
 

@@ -109,7 +109,8 @@ test.describe.serial('マイページからのサイト追加・削除', () => {
     const [organization] = body.organizations;
     expect(organization.is_sandbox).toBe(false);
     expect(organization.parent_organization_id).toBeNull();
-    expect(organization.clients).toHaveLength(1);
+    // 管理画面用とフロント用が 1 件ずつ（EcAuth#603）。1 サイトなので production_site_count は 1 のまま。
+    expect(organization.clients.map((c: { subject_type: string }) => c.subject_type).sort()).toEqual(['b2b', 'b2c']);
     productionOrgId = organization.id;
   });
 
@@ -126,6 +127,10 @@ test.describe.serial('マイページからのサイト追加・削除', () => {
     // 初期 redirect_uri は申込と同じ導出（EC-CUBE 4 系は /ecauth/callback）。
     expect(body.client.redirect_uris).toEqual([`https://${addedSiteHost}/ecauth/callback`]);
     expect(body.client.allowed_rp_ids).toContain(addedSiteHost);
+    // フロント用は同じ設定で、client_id が別（見た目でも区別できる）。
+    expect(body.customer_client.subject_type).toBe('b2c');
+    expect(body.customer_client.client_id).toContain('-front-');
+    expect(body.customer_client.redirect_uris).toEqual(body.client.redirect_uris);
 
     addedOrgId = body.id;
     addedClientId = body.client.client_id;
@@ -165,12 +170,46 @@ test.describe.serial('マイページからのサイト追加・削除', () => {
 
     const list = await api.get(`${accountsApiBaseUrl}/v1/account/organizations`, { headers: authHeaders() });
     const listBody = await list.json();
-    // 申込 Org + 追加 Org の 2 件のまま。追加 Org の Client が 2 件になり、本番サイト数は Client 単位で 3。
+    // 申込 Org + 追加 Org の 2 件のまま。追加 Org の Client はサイト追加時の 2 件 + WordPress。
+    // 本番サイト数は管理画面用の Client 単位で 3（フロント用は数えない）。
     expect(listBody.organizations).toHaveLength(2);
     const addedOrg = listBody.organizations.find((o: { id: number }) => o.id === addedOrgId);
-    expect(addedOrg.clients).toHaveLength(2);
+    expect(addedOrg.clients).toHaveLength(3);
     expect(addedOrg.clients.map((c: { client_id: string }) => c.client_id)).toContain(addedSecondClientId);
     expect(listBody.production_site_count).toBe(3);
+  });
+
+  test('既存の Client にフロント用の Client を追加でき、2 回目は 409 になる', async () => {
+    // 申込で両方作られるようになる前の契約者のための経路（EcAuth#603）。
+    // 上で追加した WordPress の Client は管理画面用だけなので、それを使う。
+    const listClients = async () => {
+      const list = await api.get(`${accountsApiBaseUrl}/v1/account/organizations`, { headers: authHeaders() });
+      const listBody = await list.json();
+      const org = listBody.organizations.find((o: { id: number }) => o.id === addedOrgId);
+      return { source: org.clients.find((c: any) => c.client_id === addedSecondClientId), count: listBody.production_site_count };
+    };
+    const before = await listClients();
+    expect(before.source.can_add_customer_client).toBe(true);
+    expect(before.source.customer_client_id).toBeNull();
+
+    const url = `${accountsApiBaseUrl}/v1/account/clients/${before.source.id}/customer-client`;
+    const response = await api.post(url, { headers: authHeaders() });
+    expect(response.status()).toBe(201);
+    const body = await response.json();
+    expect(body.subject_type).toBe('b2c');
+    expect(body.redirect_uris).toEqual([`https://${addedClientHost}/blog/ecauth/callback`]);
+    expect(body.allowed_rp_ids).toEqual([addedClientHost]);
+    expect(body).not.toHaveProperty('client_secret');
+
+    const again = await api.post(url, { headers: authHeaders() });
+    expect(again.status()).toBe(409);
+    expect((await again.json()).error).toBe('customer_client_already_exists');
+
+    const after = await listClients();
+    expect(after.source.can_add_customer_client).toBe(false);
+    expect(after.source.customer_client_id).toBe(body.id);
+    // 枠は使わない。
+    expect(after.count).toBe(before.count);
   });
 
   test('追加した Client は追加先 Organization のテナントで client-resolve できる', async () => {

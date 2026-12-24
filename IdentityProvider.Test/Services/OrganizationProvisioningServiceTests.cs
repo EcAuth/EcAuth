@@ -290,10 +290,22 @@ namespace IdentityProvider.Test.Services
             var client = await context.Clients
                 .IgnoreQueryFilters()
                 .Include(c => c.RedirectUris)
-                .FirstAsync(c => c.OrganizationId == provisioned.Organization.Id);
+                .SingleAsync(c => c.OrganizationId == provisioned.Organization.Id && c.SubjectType == SubjectType.B2B);
             // サブディレクトリインストールのベースパスを引き継ぐ。
             Assert.Equal("https://shop.example.jp/subdir/ecauth/callback", client.RedirectUris!.Single().Uri);
             Assert.StartsWith("ec-shop-example-jp-", client.ClientId);
+
+            // フロント用（B2C）も同時に作る。設定は管理画面用と同じで、client_id と client_secret は別。
+            var customer = await context.Clients
+                .IgnoreQueryFilters()
+                .Include(c => c.RedirectUris)
+                .SingleAsync(c => c.OrganizationId == provisioned.Organization.Id && c.SubjectType == SubjectType.B2C);
+            Assert.Equal(provisioned.CustomerClient.Id, customer.Id);
+            Assert.StartsWith("ec-shop-example-jp-front-", customer.ClientId);
+            Assert.Equal(client.RedirectUris!.Single().Uri, customer.RedirectUris!.Single().Uri);
+            Assert.Equal(client.AllowedRpIds, customer.AllowedRpIds);
+            Assert.False(string.IsNullOrEmpty(customer.ClientSecret));
+            Assert.NotEqual(client.ClientSecret, customer.ClientSecret);
 
             Assert.True(await context.RsaKeyPairs.IgnoreQueryFilters()
                 .AnyAsync(k => k.OrganizationId == provisioned.Organization.Id));
@@ -360,8 +372,8 @@ namespace IdentityProvider.Test.Services
                 .CountAsync(k => k.OrganizationId == provisioned.Organization.Id));
             Assert.Equal(1, await context.AccountOrganizations.IgnoreQueryFilters()
                 .CountAsync(ao => ao.OrganizationId == provisioned.Organization.Id));
-            Assert.Equal(2, await context.Clients.IgnoreQueryFilters()
-                .CountAsync(c => c.OrganizationId == provisioned.Organization.Id));
+            Assert.Equal(3, await context.Clients.IgnoreQueryFilters()
+                .CountAsync(c => c.OrganizationId == provisioned.Organization.Id)); // 申込時の 2 件 + WordPress
         }
 
         [Fact]
