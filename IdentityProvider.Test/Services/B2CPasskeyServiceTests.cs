@@ -361,7 +361,7 @@ namespace IdentityProvider.Test.Services
                 await db.SaveChangesAsync();
             }
             var ex = await Assert.ThrowsAsync<B2CPasskeyException>(() => LoginAsync(5, "admin"));
-            Assert.Equal("invalid_request", ex.Error);
+            Assert.Equal((400, "b2b_credential"), (ex.StatusCode, ex.Error));
         }
 
         [Fact]
