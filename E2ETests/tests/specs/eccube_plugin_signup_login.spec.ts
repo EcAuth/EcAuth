@@ -28,6 +28,8 @@ import { EcCubeCustomer, eccube4Customer } from '../helpers/eccube-customer';
  *   6. パスキーでログインし、管理画面ホームに到達する
  *   7. お客様用の client_id / client_secret を保存し、会員がマイページで登録したパスキーで
  *      店舗にログインする（お客様用の設定欄を持つ版のプラグインだけ）
+ *   8. お客様がパスワードを決めずに会員登録し、メールアドレスを変え、退会する。
+ *      変更と退会が EcAuth に届いたことを、店舗での動作の違いで確かめる
  *
  * 実行には compose.e2e-eccube.yaml で起動した EC-CUBE が必要。ホスト名は
  * E2ETests/scripts/eccube-e2e.sh up が採番して環境変数で渡す。未設定なら skip する。
@@ -261,6 +263,57 @@ for (const variant of VARIANTS) {
         await customer.deletePasskey(customerPage, shopBaseUrl);
       } finally {
         await customerContext.close();
+      }
+    });
+
+    test('パスワードを決めずに会員登録し、メールアドレスの変更と退会が EcAuth に伝わる', async ({ browser }) => {
+      test.setTimeout(240000);
+      test.skip(
+        !(await customer.isSupported(page, shopBaseUrl)),
+        'このプラグインの版にはお客様用の設定欄がないためスキップ'
+      );
+
+      const oldEmail = `signup-${expectedOrgCode}@e2e.ec-auth.io`;
+      const newEmail = `changed-${expectedOrgCode}@e2e.ec-auth.io`;
+      const contexts: BrowserContext[] = [];
+      const openCustomerPage = async (label: string): Promise<Page> => {
+        const customerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+        contexts.push(customerContext);
+        await customerContext.credentials.install();
+        await installBrowserDiagnostics(customerContext);
+        const customerPage = await customerContext.newPage();
+        customerPage.on('console', (msg) => console.log(`[${label}:${msg.type()}] ${msg.text()}`));
+        customerPage.on('pageerror', (err) => console.log(`[${label} pageerror] ${err.message}`));
+        return customerPage;
+      };
+
+      try {
+        await customer.enableSignupConfirmation(page, shopBaseUrl);
+
+        const first = await openCustomerPage('first');
+        await customer.signUpWithPasskey(first, shopBaseUrl, mailbox, oldEmail);
+        await customer.passkeyLogin(first, shopBaseUrl);
+        await customer.changeEmail(first, shopBaseUrl, newEmail);
+        await customer.logout(first, shopBaseUrl);
+        // メールアドレスを変えても、同じパスキーで入れる
+        await customer.passkeyLogin(first, shopBaseUrl);
+
+        // EcAuth は、確認済みのメールアドレスが同じ会員を 1 人のユーザーにまとめる。変更が
+        // 届いていなければ、空いたアドレスで登録した別の会員が前の会員のユーザーに
+        // まとめられ、プラグインがパスキーの作成を断る。
+        await mailbox.cleanup(oldEmail);
+        const second = await openCustomerPage('second');
+        await customer.signUpWithPasskey(second, shopBaseUrl, mailbox, oldEmail);
+
+        await customer.withdraw(first, shopBaseUrl);
+        await customer.expectPasskeyRemoved(first, shopBaseUrl);
+        // 退会していない会員のパスキーは残る
+        await customer.passkeyLogin(second, shopBaseUrl);
+      } finally {
+        await Promise.allSettled([
+          mailbox.cleanup(oldEmail),
+          ...contexts.map((customerContext) => customerContext.close()),
+        ]);
       }
     });
   });

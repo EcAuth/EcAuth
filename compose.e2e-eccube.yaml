@@ -97,8 +97,12 @@ services:
         condition: service_started
       eccube4-db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     environment:
       APP_ENV: dev
+      # 会員登録の確認メールを読むため、EcAuth と同じ mailpit に送る（本体の既定は送信しない）。
+      MAILER_DSN: smtp://mailpit:1025
       DATABASE_URL: "postgresql://eccube:password@eccube4-db:5432/eccube_db"
       DATABASE_SERVER_VERSION: 15
       # オーナーズストアのリリース申請で発行される検証キー（X-ECCUBE-KEY）。
