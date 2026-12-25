@@ -293,7 +293,9 @@ cd E2ETests && pnpm exec playwright test tests/specs/signup_client_b2b_login.spe
 ### EC-CUBE プラグイン結合 E2E
 
 `eccube_plugin_signup_login.spec.ts` は EC-CUBE 4 系 / 2 系を実際に起動し、
-**申込 → プラグイン設定 → パスキー登録 → 管理画面ログイン**を通す。API だけで検証する
+**申込 → プラグイン設定 → パスキー登録 → 管理画面ログイン**を通す。お客様用の設定欄を持つ
+4 系プラグインでは、会員のパスキー登録・ログイン・削除と、パスワードを決めない会員登録・
+メールアドレスの変更・退会も通す。API だけで検証する
 `signup_client_b2b_login.spec.ts` では守れない「プラグインが実際に送る値」まで突き合わせる。
 
 ```bash
@@ -334,6 +336,7 @@ ECCUBE_AUTHENTICATION_KEY=$(op read 'op://EcAuth/eccube4-ecauth-plugin/eccube_au
 | ホスト名 | `up` の時点で採番。Caddy のサイトアドレスと docker network alias の両方に同じ名前が要るため、テスト実行時には決められない |
 | discovery の宛先 | `api.ec-auth.io`（両プラグインの既定値）を network alias で Caddy に引き込む。`ECAUTH_CLIENT_RESOLVE_URL` では上書きしない — 顧客が通る既定のままの経路を検証したいため |
 | `PlatformApi:BaseDomain` | この E2E だけ `ec-auth.io` に上書きする（`compose.e2e-eccube.yaml`）。Development の既定 `localhost:8081` だと `{tenant}.localhost` が 2 セグメントになり、`TenantMiddleware` がテナントを取り出せない |
+| EC-CUBE 4 系のメール | EcAuth と同じ mailpit に送る（`MAILER_DSN`）。会員登録の確認メールのリンクを読むため。本体の既定は送信しない |
 | EC-CUBE 本体のバージョン | プラグインリポジトリの `Dockerfile` の `FROM` が決める。compose 側にノブは置かない |
 
 #### 再実行時の注意

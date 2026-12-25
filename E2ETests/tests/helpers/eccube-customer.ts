@@ -1,4 +1,5 @@
 import { expect, Page } from '@playwright/test';
+import type { Mailbox } from './mailbox';
 
 /**
  * EC-CUBE の店舗側（お客様）のパスキー操作。
@@ -36,6 +37,21 @@ export interface EcCubeCustomer {
 
   /** マイページで唯一のパスキーを削除する */
   deletePasskey(page: Page, shopBaseUrl: string): Promise<void>;
+
+  /** 会員登録の確認メールを有効にする。無効の店舗では、パスワードを決めない会員登録ができない */
+  enableSignupConfirmation(adminPage: Page, shopBaseUrl: string): Promise<void>;
+
+  /** パスワードを決めずに会員登録し、確認メールのリンクを開いた画面でパスキーを作る */
+  signUpWithPasskey(page: Page, shopBaseUrl: string, mailbox: Mailbox, email: string): Promise<void>;
+
+  /** マイページでメールアドレスを変える */
+  changeEmail(page: Page, shopBaseUrl: string, email: string): Promise<void>;
+
+  /** マイページから退会する */
+  withdraw(page: Page, shopBaseUrl: string): Promise<void>;
+
+  /** ログイン画面のパスキーボタンを押し、EcAuth がそのパスキーを知らないと答えることを確かめる */
+  expectPasskeyRemoved(page: Page, shopBaseUrl: string): Promise<void>;
 }
 
 const PASSKEY_LIST_4 = '#ecauth-passkey-list li';
@@ -127,5 +143,86 @@ export const eccube4Customer: EcCubeCustomer = {
     await expect(page.locator('#ecauth-passkey-success')).toBeVisible({ timeout: 30000 });
     // 一覧の取得に失敗したときも件数は 0 になるので、空と分かったときだけ出る文で確かめる
     await expect(page.getByText('登録済みのパスキーはありません。')).toBeVisible();
+  },
+
+  async enableSignupConfirmation(adminPage, shopBaseUrl) {
+    await adminPage.goto(`${shopBaseUrl}/admin/setting/shop`);
+    // 見た目はトグルで、チェックボックス自体は隠れている
+    await adminPage.locator('#shop_master_option_customer_activate').setChecked(true, { force: true });
+    await adminPage.click('form[name="form1"] button[type="submit"]');
+    await expect(adminPage.locator('.alert-success')).toBeVisible({ timeout: 30000 });
+    await expect(adminPage.locator('#shop_master_option_customer_activate')).toBeChecked();
+  },
+
+  async signUpWithPasskey(page, shopBaseUrl, mailbox, email) {
+    await page.goto(`${shopBaseUrl}/entry`);
+    const field = (name: string) => page.locator(`[name="entry${name}"]`);
+    await field('[name][name01]').fill('結合');
+    await field('[name][name02]').fill('太郎');
+    await field('[kana][kana01]').fill('ケツゴウ');
+    await field('[kana][kana02]').fill('タロウ');
+    await field('[postal_code]').fill('5300001');
+    await field('[address][pref]').selectOption('27');
+    await field('[address][addr01]').fill('大阪市北区梅田');
+    await field('[address][addr02]').fill('1-1-1');
+    await field('[phone_number]').fill('0600000000');
+    await field('[email][first]').fill(email);
+    await field('[email][second]').fill(email);
+    await field('[user_policy_check]').check();
+    await field('[ecauth_passkey_signup]').check();
+    await page.click('button[name="mode"][value="confirm"]');
+    await page.click('button[name="mode"][value="complete"]');
+    await page.waitForURL(/\/entry\/complete/, { timeout: 30000 });
+
+    const message = await mailbox.waitForMessage(email, { subjectIncludes: '会員登録のご確認' });
+    const activateUrl = message.text.match(/https:\/\/\S+\/entry\/activate\/\w+/)?.[0];
+    expect(activateUrl, '確認メールに本会員登録の URL がありません').toBeTruthy();
+    expect(activateUrl).toContain(`${shopBaseUrl}/`);
+    await page.goto(activateUrl!);
+
+    // 失敗の理由は画面では決まった文になるので、サーバーの応答を添える
+    const optionsPromise = page.waitForResponse(
+      (res) => new URL(res.url()).pathname === '/ecauth/customer/passkey/entry/options',
+      { timeout: 30000 }
+    );
+    await page.click('#ecauth-entry-passkey-button');
+    const options = await optionsPromise;
+    expect(options.status(), `entry/options の応答: ${options.ok() ? 'ok' : await options.text()}`).toBe(200);
+    await expect(page.locator('#ecauth-entry-passkey-done')).toBeVisible({ timeout: 30000 });
+  },
+
+  async changeEmail(page, shopBaseUrl, email) {
+    await page.goto(`${shopBaseUrl}/mypage/change`);
+    await page.fill('[name="entry[email][first]"]', email);
+    await page.fill('[name="entry[email][second]"]', email);
+    await Promise.all([
+      page.waitForURL(/\/mypage\/change_complete/, { timeout: 30000 }),
+      page.click('.ec-RegisterRole__actions button[type="submit"]'),
+    ]);
+  },
+
+  async withdraw(page, shopBaseUrl) {
+    await page.goto(`${shopBaseUrl}/mypage/withdraw`);
+    await page.click('.ec-withdrawRole button[value="confirm"]');
+    await Promise.all([
+      page.waitForURL(/\/mypage\/withdraw_complete/, { timeout: 30000 }),
+      page.click('.ec-withdrawConfirmRole button[type="submit"]'),
+    ]);
+  },
+
+  async expectPasskeyRemoved(page, shopBaseUrl) {
+    // プラグインは退会を画面の応答の後に送るので、届くまで少し待つことがある。届く前は
+    // EcAuth の検証が通り、店舗が該当する会員なしとして断るため、下の応答にはならない。
+    await expect(async () => {
+      await page.goto(`${shopBaseUrl}/mypage/login`);
+      const verifyPromise = page.waitForResponse(
+        (res) => new URL(res.url()).pathname === '/ecauth/customer/passkey/login/verify',
+        { timeout: 10000 }
+      );
+      await page.click('#login_mypage #ecauth-customer-login-button');
+      const verify = await verifyPromise;
+      expect(verify.ok(), 'EcAuth が退会した会員のパスキーを受け付けました').toBe(false);
+      expect(await verify.json()).toEqual({ error: 'unknown_credential' });
+    }).toPass({ intervals: [3000], timeout: 30000 });
   },
 };
