@@ -180,14 +180,18 @@ export const eccube4Customer: EcCubeCustomer = {
     expect(activateUrl).toContain(`${shopBaseUrl}/`);
     await page.goto(activateUrl!);
 
-    // 失敗の理由は画面では決まった文になるので、サーバーの応答を添える
-    const optionsPromise = page.waitForResponse(
-      (res) => new URL(res.url()).pathname === '/ecauth/customer/passkey/entry/options',
-      { timeout: 30000 }
-    );
-    await page.click('#ecauth-entry-passkey-button');
-    const options = await optionsPromise;
-    expect(options.status(), `entry/options の応答: ${options.ok() ? 'ok' : await options.text()}`).toBe(200);
+    // プラグインは会員の変更を画面の応答の後に EcAuth へ送る。直前に別の会員がこのアドレスを
+    // 手放したばかりだと、届くまでは断られる（subject_in_use）ので、ボタンを押し直して待つ。
+    // 失敗の理由は画面では決まった文になるため、サーバーの応答を添える。
+    await expect(async () => {
+      const optionsPromise = page.waitForResponse(
+        (res) => new URL(res.url()).pathname === '/ecauth/customer/passkey/entry/options',
+        { timeout: 10000 }
+      );
+      await page.click('#ecauth-entry-passkey-button', { timeout: 5000 });
+      const options = await optionsPromise;
+      expect(options.status(), `entry/options の応答: ${options.ok() ? 'ok' : await options.text()}`).toBe(200);
+    }).toPass({ intervals: [3000], timeout: 20000 });
     await expect(page.locator('#ecauth-entry-passkey-done')).toBeVisible({ timeout: 30000 });
   },
 
