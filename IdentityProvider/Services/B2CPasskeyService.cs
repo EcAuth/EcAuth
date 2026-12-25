@@ -228,10 +228,11 @@ namespace IdentityProvider.Services
             if (credential == null)
             {
                 // プラグインは unknown_credential を受けると、ブラウザの候補からそのパスキーを消す。
-                // 管理画面とフロントは RP ID が同じなので、管理者のパスキーが選ばれただけなら返さない。
+                // 管理画面とフロントは RP ID が同じで、端末の候補に両方が並ぶ。管理者のパスキーが
+                // 選ばれたときは別のコードを返し、プラグインが選び直しを案内できるようにする。
                 if (await _context.B2BPasskeyCredentials.IgnoreQueryFilters().AnyAsync(c => c.CredentialId == response.RawId))
                 {
-                    throw NotForThisSite(client, sessionId, "b2b_credential");
+                    throw NotForThisSite(client, sessionId, "b2b_credential", "b2b_credential");
                 }
                 _logger.LogWarning(VerifyFailedLogTemplate, client.ClientId, sessionId, "unknown_credential");
                 throw new B2CPasskeyException("unknown_credential", "このパスキーは登録されていません。");
@@ -331,10 +332,11 @@ namespace IdentityProvider.Services
             return rpId;
         }
 
-        private B2CPasskeyException NotForThisSite(Client client, string sessionId, string reason)
+        private B2CPasskeyException NotForThisSite(
+            Client client, string sessionId, string reason, string error = "invalid_request")
         {
             _logger.LogWarning(VerifyFailedLogTemplate, client.ClientId, sessionId, reason);
-            return new B2CPasskeyException("invalid_request", "このパスキーは、お客様のログインには利用できません。");
+            return new B2CPasskeyException(error, "このパスキーは、お客様のログインには利用できません。");
         }
 
         private B2CPasskeyException VerificationFailed(

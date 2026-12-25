@@ -473,7 +473,7 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
       // unknown_credential を返すと、プラグインが端末の候補から管理者のパスキーを消しうる
       const { result } = await login(sitePage, generatePkcePair().codeChallenge);
       expect(result.status).toBe(400);
-      expect(result.body.error).toBe('invalid_request');
+      expect(result.body.error).toBe('b2b_credential');
       expect(result.body.error_description).toContain('お客様のログインには利用できません');
     });
 
