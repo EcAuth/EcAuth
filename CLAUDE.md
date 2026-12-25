@@ -294,7 +294,7 @@ cd E2ETests && pnpm exec playwright test tests/specs/signup_client_b2b_login.spe
 
 `eccube_plugin_signup_login.spec.ts` は EC-CUBE 4 系 / 2 系を実際に起動し、
 **申込 → プラグイン設定 → パスキー登録 → 管理画面ログイン**を通す。お客様用の設定欄を持つ
-4 系プラグインでは、会員のパスキー登録・ログイン・削除と、パスワードを決めない会員登録・
+版のプラグインでは、会員のパスキー登録・ログイン・削除と、パスワードを決めない会員登録・
 メールアドレスの変更・退会も通す。API だけで検証する
 `signup_client_b2b_login.spec.ts` では守れない「プラグインが実際に送る値」まで突き合わせる。
 
