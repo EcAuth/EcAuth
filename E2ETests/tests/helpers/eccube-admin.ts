@@ -229,10 +229,42 @@ export const eccube4Admin: EcCubeAdmin = {
  * ADMIN_DIR は前後スラッシュ付き（既定 '/admin/'）。EC-CUBE 2 は管理画面 URL を
  * 秘匿するためインストール時に変更できるので、ハードコードせず env から読む。
  */
-const ADMIN_BASE_2 = process.env.E2E_ECCUBE2_ADMIN_BASE || '/admin/';
+export const ADMIN_BASE_2 = process.env.E2E_ECCUBE2_ADMIN_BASE || '/admin/';
 const ADMIN_BASE_2_RE = ADMIN_BASE_2.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** 2 系のプラグイン設定は「オーナーズストア > プラグイン」からのポップアップだが、直リンクでも同じ画面が出る */
-const PLUGIN_ID_2 = process.env.E2E_ECCUBE2_PLUGIN_ID || '10000';
+export const PLUGIN_ID_2 = process.env.E2E_ECCUBE2_PLUGIN_ID || '10000';
+
+/**
+ * 2 系の管理画面は、保存の結果を tpl_onload の alert で知らせる。
+ * 失敗したときに画面にしか理由が出ないことがあるため（プラグイン設定の client-resolve の
+ * 失敗など）、待ち切れなかったらその内容を添えて投げる。
+ */
+export async function submitAndExpectDialog2(
+  page: Page,
+  submit: () => Promise<void>,
+  expected: string
+): Promise<void> {
+  const dialogMessage = page.waitForEvent('dialog', { timeout: 30000 }).then(async (dialog) => {
+    const message = dialog.message();
+    await dialog.accept().catch(() => {});
+    return message;
+  });
+  // submit が先に失敗したときに、待っている側が未処理の例外にならないようにする
+  dialogMessage.catch(() => {});
+  await submit();
+
+  let message: string;
+  try {
+    message = await dialogMessage;
+  } catch (e) {
+    throw new Error(
+      `保存の完了ダイアログが出ませんでした。${await describeFormErrors(page)}` +
+        ` / 元エラー: ${(e as Error).message}`
+    );
+  }
+  expect(message).toContain(expected);
+  await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+}
 
 export const eccube2Admin: EcCubeAdmin = {
   async login(page, shopBaseUrl, loginId, password) {
@@ -251,27 +283,7 @@ export const eccube2Admin: EcCubeAdmin = {
     await page.fill('input[name="client_secret"]', clientSecret);
     // ecauth_base_url / rp_id は空のまま。4 系と同じく自動解決の経路を通す。
 
-    // 保存に成功すると tpl_onload の alert("設定を保存しました。") が出る。
-    // 失敗した場合はダイアログではなく画面上のエラー欄に出るため、待ち切れなかったら
-    // その内容を添えて投げる（client-resolve 失敗がここに現れる）。
-    const dialogMessage = page.waitForEvent('dialog', { timeout: 30000 }).then(async (dialog) => {
-      const message = dialog.message();
-      await dialog.accept().catch(() => {});
-      return message;
-    });
-    await page.click('button:has-text("登録")');
-
-    let message: string;
-    try {
-      message = await dialogMessage;
-    } catch (e) {
-      throw new Error(
-        `設定保存の完了ダイアログが出ませんでした。${await describeFormErrors(page)}` +
-          ` / 元エラー: ${(e as Error).message}`
-      );
-    }
-    expect(message).toContain('設定を保存しました');
-    await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+    await submitAndExpectDialog2(page, () => page.click('button:has-text("登録")'), '設定を保存しました');
   },
 
   async readResolvedBaseUrl(page, shopBaseUrl) {

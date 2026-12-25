@@ -7,7 +7,7 @@ import {
   eccube2Admin,
   installBrowserDiagnostics,
 } from '../helpers/eccube-admin';
-import { EcCubeCustomer, eccube4Customer } from '../helpers/eccube-customer';
+import { EcCubeCustomer, eccube2Customer, eccube4Customer } from '../helpers/eccube-customer';
 
 /**
  * EC-CUBE のプラグインを実際に動かして、申込から管理画面ログインまでを 1 本で通す。
@@ -46,8 +46,7 @@ interface Variant {
   /** プラグインが redirect_uri として送るパス */
   callbackPath: string;
   admin: EcCubeAdmin;
-  /** 店舗側のパスキーに対応していない系では未設定 */
-  customer?: EcCubeCustomer;
+  customer: EcCubeCustomer;
 }
 
 const VARIANTS: Variant[] = [
@@ -69,6 +68,7 @@ const VARIANTS: Variant[] = [
     // LC_Page_EcAuthLogin2_PasskeyApi の HTTPS_URL . 'ecauth/callback.php'
     callbackPath: '/ecauth/callback.php',
     admin: eccube2Admin,
+    customer: eccube2Customer,
   },
 ];
 
@@ -225,9 +225,6 @@ for (const variant of VARIANTS) {
     });
 
     const customer = variant.customer;
-    if (!customer) {
-      return;
-    }
 
     test('会員がパスキーを登録し、パスキーで店舗にログインする', async ({ browser }) => {
       test.setTimeout(180000);
