@@ -367,18 +367,30 @@ export const eccube2Customer: EcCubeCustomer = {
     await fillCustomer2(page, email);
     await page.fill('#form1 [name="email02"]', email);
     await page.check('#ecauth-entry-passkey-signup');
-    await page.click('#confirm');
+    const [confirmResponse] = await Promise.all([
+      page.waitForResponse((res) => res.request().isNavigationRequest() && res.request().method() === 'POST'),
+      page.click('#confirm'),
+    ]);
 
-    // 本体の確認画面は入力値を hidden に入れる。サーバーで作ったパスワードが出ていないこと
+    // 本体の確認画面は入力値を hidden に入れる。サーバーで作ったパスワードが出ていないこと。
+    // 画面の値だけでは、JavaScript が後から消した場合を見逃すので、応答の HTML も確かめる
     await expect(page.locator('#send')).toBeVisible();
-    await expect(page.locator('#form1 [name="password"]')).toHaveValue('');
-    await expect(page.locator('#form1 [name="password02"]')).toHaveValue('');
+    const confirmHtml = await confirmResponse.text();
+    for (const name of ['password', 'password02']) {
+      const tags = confirmHtml.match(new RegExp(`<input[^>]*\\sname="${name}"[^>]*>`, 'g')) ?? [];
+      // 値が入っていても、失敗のログにパスワードを出さないよう、真偽値で比べる
+      expect(tags.length, `確認画面の ${name} の数`).toBe(1);
+      expect(/\svalue=""/.test(tags[0] ?? ''), `確認画面の HTML に ${name} の値が出ています`).toBe(true);
+      await expect(page.locator(`#form1 [name="${name}"]`)).toHaveValue('');
+    }
     await page.click('#send');
     await page.waitForURL(/\/entry\/complete\.php/, { timeout: 30000 });
 
     // 本体は、登録フォームを送った時点で完了画面用の会員 ID をセッションに入れる。
     // 確認メールのリンクを開く前に完了画面を開いても、パスキーを作れないこと
     await page.goto(`${shopBaseUrl}/regist/complete.php`);
+    // 本体はこの場合も完了画面を表示する。エラー画面を「パスキーの欄が無い」と取り違えないために見る
+    await expect(page.locator('#complete_area')).toContainText('本登録が完了いたしました');
     await expect(page.locator('#ecauth-regist-passkey')).toHaveCount(0);
 
     const message = await mailbox.waitForMessage(email, { subjectIncludes: '会員登録のご確認' });
