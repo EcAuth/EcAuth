@@ -145,6 +145,8 @@ services:
         condition: service_started
       eccube2-db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     environment:
       TZ: Asia/Tokyo
       PHP_LOG_ERRORS: "On"
@@ -167,6 +169,10 @@ services:
       ADMIN_ALLOW_HOSTS: 'a:0:{}'
       AUTH_MAGIC: ~
       PASSWORD_HASH_ALGOS: sha256
+      # 会員登録の確認メールを読むため、EcAuth と同じ mailpit に送る（本体の既定は 127.0.0.1:1025）。
+      MAIL_BACKEND: smtp
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
       # 接続情報は E2E の中で管理画面から設定する（申込で払い出された値を使う）。
       # install-plugin.php が ECAUTH_BASE_URL を見て初期値を書き込むため、
       # 空のままにして「無設定から始まる」状態を再現する。
