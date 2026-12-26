@@ -1,3 +1,4 @@
+using System.Data.Common;
 using IdentityProvider.Data;
 using IdentityProvider.Models;
 using IdentityProvider.Test.TestHelpers;
@@ -294,6 +295,102 @@ namespace IdentityProvider.Test.Data
             Assert.Equal(1, initializer.DelayCount);
         }
 
+        [Fact]
+        public async Task InitializeAsync_WhenProbeThrowsDbException_ShouldRetryAndExecuteSeeders()
+        {
+            // Arrange: 1 回目は SqlException 相当（DbException 派生）を投げ、2 回目で接続確立する。
+            // EcAuth#562: プローブ中に SqlClient が投げる SqlException も未接続扱いにする。
+            var wasExecuted = false;
+            var seeder = new TestSeeder("Migration1", 100, () => wasExecuted = true);
+
+            var initializer = new ThrowingDbInitializer(
+                new List<IDbSeeder> { seeder },
+                _mockLogger.Object,
+                _mockLoggerFactory.Object,
+                new HashSet<string> { "Migration1" },
+                new Exception?[] { new TestDbException("simulated SqlException: Operation cancelled by user"), null });
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DbInitializer:ConnectionRetry:DelaySeconds"] = "0",
+                })
+                .Build();
+
+            // Act
+            await initializer.InitializeAsync(_context, configuration);
+
+            // Assert: 例外は伝播せず、リトライ後にシーダーが実行される
+            Assert.True(wasExecuted);
+            Assert.Equal(1, initializer.DelayCount);
+        }
+
+        [Fact]
+        public async Task InitializeAsync_WhenProbeThrowsDbExceptionOnEveryAttempt_ShouldSkipSeedersAndContinue()
+        {
+            var wasExecuted = false;
+            var seeder = new TestSeeder("Migration1", 100, () => wasExecuted = true);
+
+            var initializer = new ThrowingDbInitializer(
+                new List<IDbSeeder> { seeder },
+                _mockLogger.Object,
+                _mockLoggerFactory.Object,
+                new HashSet<string> { "Migration1" },
+                new Exception?[]
+                {
+                    new TestDbException("simulated SqlException: network down"),
+                    new TestDbException("simulated SqlException: network down"),
+                    new TestDbException("simulated SqlException: network down"),
+                });
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DbInitializer:ConnectionRetry:MaxAttempts"] = "3",
+                    ["DbInitializer:ConnectionRetry:DelaySeconds"] = "0",
+                })
+                .Build();
+
+            // Act: 例外を投げずに戻ること
+            await initializer.InitializeAsync(_context, configuration);
+
+            // Assert: 全リトライ後に skip。待機は 2 回
+            Assert.False(wasExecuted);
+            Assert.Equal(2, initializer.DelayCount);
+        }
+
+        [Fact]
+        public async Task InitializeAsync_WhenProbeThrowsDbException_ShouldLogWarningWithException()
+        {
+            var seeder = new TestSeeder("Migration1", 100, () => { });
+            var initializer = new ThrowingDbInitializer(
+                new List<IDbSeeder> { seeder },
+                _mockLogger.Object,
+                _mockLoggerFactory.Object,
+                new HashSet<string> { "Migration1" },
+                new Exception?[] { new TestDbException("simulated SqlException: login failed"), null });
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DbInitializer:ConnectionRetry:DelaySeconds"] = "0",
+                })
+                .Build();
+
+            await initializer.InitializeAsync(_context, configuration);
+
+            // Warning に例外そのもの（型・メッセージ）が残ること
+            _mockLogger.Verify(
+                x => x.Log(
+                    LogLevel.Warning,
+                    It.IsAny<EventId>(),
+                    It.Is<It.IsAnyType>((v, t) => v.ToString()!.Contains("TestDbException")
+                        && v.ToString()!.Contains("simulated SqlException: login failed")),
+                    It.IsAny<DbException>(),
+                    It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+                Times.Once);
+        }
+
         #endregion
 
         #region Error Handling Tests
@@ -451,6 +548,58 @@ namespace IdentityProvider.Test.Data
             }
 
             // 実時間の待機を回避しつつ、リトライ回数を検証できるようにする
+            protected override Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken = default)
+            {
+                DelayCount++;
+                return Task.CompletedTask;
+            }
+
+            protected override Task<HashSet<string>> GetAppliedMigrationsAsync(EcAuthDbContext context)
+                => Task.FromResult(_appliedMigrations);
+        }
+
+        /// <summary>
+        /// SqlException 相当の例外を表すテスト用 DbException。
+        /// 実 SqlException は Microsoft.Data.SqlClient で公開コンストラクタを持たないため、
+        /// 同じ DbException 派生として CanConnectAsync のオーバーライドから投げる。
+        /// </summary>
+        private sealed class TestDbException : DbException
+        {
+            public TestDbException(string message) : base(message) { }
+        }
+
+        /// <summary>
+        /// CanConnectAsync で例外を投げる挙動を模擬するテスト用 DbInitializer。
+        /// キューの先頭が例外なら投げ、null またはキューが尽きたら接続可を返す。
+        /// </summary>
+        private class ThrowingDbInitializer : DbInitializer
+        {
+            private readonly HashSet<string> _appliedMigrations;
+            private readonly Queue<Exception?> _canConnectExceptions;
+
+            public int DelayCount { get; private set; }
+
+            public ThrowingDbInitializer(
+                IEnumerable<IDbSeeder> seeders,
+                ILogger<DbInitializer> logger,
+                ILoggerFactory loggerFactory,
+                HashSet<string> appliedMigrations,
+                IEnumerable<Exception?> canConnectExceptions) : base(seeders, logger, loggerFactory)
+            {
+                _appliedMigrations = appliedMigrations;
+                _canConnectExceptions = new Queue<Exception?>(canConnectExceptions);
+            }
+
+            protected override Task<bool> CanConnectAsync(
+                EcAuthDbContext context, CancellationToken cancellationToken = default)
+            {
+                if (_canConnectExceptions.Count > 0 && _canConnectExceptions.Dequeue() is { } ex)
+                {
+                    return Task.FromException<bool>(ex);
+                }
+                return Task.FromResult(true);
+            }
+
             protected override Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken = default)
             {
                 DelayCount++;

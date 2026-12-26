@@ -1,3 +1,4 @@
+using System.Data.Common;
 using IdentityProvider.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -127,6 +128,18 @@ public class DbInitializer
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             // プローブがタイムアウト。未接続として扱いリトライへ。
+            return false;
+        }
+        catch (DbException ex)
+        {
+            // 接続確立中の SqlException（DbException 系）も未接続として扱いリトライへ。
+            // プローブのタイムアウトによるキャンセルが SqlClient 側で
+            // OperationCanceledException ではなく SqlException として返る場合も含む。
+            _logger.LogWarning(
+                ex,
+                "DbInitializer: Database probe failed with {ExceptionType}: {Message}",
+                ex.GetType().Name,
+                ex.Message);
             return false;
         }
     }
