@@ -489,7 +489,9 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
       const tooLarge = await apiTenant.post(`${tenantApiBaseUrl}/v1/b2c/passkey/authenticate/options`, {
         data: { client_id: customer.clientId, rp_id: 'a'.repeat(70 * 1024) },
       });
-      expect(tooLarge.status()).toBe(413);
+      // EcAuth は本文を最後まで読まずに 413 を返す。本番では手前の Azure の受付部分が、本文を送り切る前に
+      // 502 を返すことがある（EcAuth の記録は 413）。直接つなぐローカルでは 413 だけを認める
+      expect(remote ? [413, 502] : [413]).toContain(tooLarge.status());
     });
 
     test('会員のパスキーを一覧し、その会員のものだけを削除できる', async () => {
