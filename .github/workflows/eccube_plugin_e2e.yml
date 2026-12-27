@@ -204,6 +204,19 @@ jobs:
 
       - name: Run EC-CUBE plugin E2E
         run: ./E2ETests/scripts/eccube-e2e.sh test tests/specs/eccube_plugin_signup_login.spec.ts --reporter=list
+        env:
+          # 導入ガイド（ec-auth.io/guide/）に載せる、お客様側の画面を途中で撮る（helpers/guide-shots.ts）
+          GUIDE_SHOTS: '1'
+
+      # お客様用の設定欄がない版のプラグインでは撮らないので、無くても失敗にしない。
+      - name: Upload guide screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: guide-screenshots
+          path: E2ETests/guide-screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Collect logs on failure
         if: failure()
