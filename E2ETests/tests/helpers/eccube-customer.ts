@@ -394,6 +394,8 @@ export const eccube2Customer: EcCubeCustomer = {
     await expect(page.locator('#ecauth-regist-passkey')).toHaveCount(0);
 
     const message = await mailbox.waitForMessage(email, { subjectIncludes: '会員登録のご確認' });
+    // 本体はメールの本文と件名も画面と同じフィルタに通す。画面用の HTML が混ざっていないこと
+    expect(`${message.subject}\n${message.text}`).not.toMatch(/<\/?[a-z]/i);
     const activateUrl = message.text.match(/https:\/\/\S+\/regist\/\S*\?mode=regist&id=\w+/)?.[0];
     expect(activateUrl, '確認メールに本会員登録の URL がありません').toBeTruthy();
     expect(activateUrl).toContain(`${shopBaseUrl}/`);
