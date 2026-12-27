@@ -288,7 +288,7 @@ for (const variant of VARIANTS) {
         promptPage.on('pageerror', (err) => console.log(`[prompt pageerror] ${err.message}`));
 
         await customer.login(promptPage, shopBaseUrl, promptEmail, customerPassword);
-        await guideShot(promptPage, `eccube${variant.ecCubeVersion}-customer-setup-prompt`);
+        await guideShot(promptPage, `eccube${variant.ecCubeVersion}-customer-setup-prompt`, '#ecauth-passkey-setup');
         if (await setUpPasskeyFromPrompt(promptPage)) {
           await customer.logout(promptPage, shopBaseUrl);
           await customer.passkeyLogin(promptPage, shopBaseUrl);
