@@ -66,12 +66,13 @@ export async function setUpPasskeyFromPrompt(page: Page): Promise<boolean> {
   }
   await page.click('#ecauth-passkey-setup-button');
   await expect(page.locator('#ecauth-passkey-setup-done')).toBeVisible({ timeout: 30000 });
-  // 「続ける」で、ログイン後に本来進むはずだった画面（マイページ）へ進む
+  // 「続ける」で、ログイン後に本来進むはずだった画面へ進む。移動先は本体が決める
+  // （4 系の既定はトップページ、2 系はマイページ）ので、案内とログイン画面に残らないことだけを確かめる
   await Promise.all([
     page.waitForURL((url) => !url.pathname.includes('ecauth'), { timeout: 30000 }),
     page.click('#ecauth-passkey-setup-continue'),
   ]);
-  expect(new URL(page.url()).pathname).toMatch(/^\/mypage\//);
+  expect(new URL(page.url()).pathname).not.toMatch(/login/);
   return true;
 }
 
