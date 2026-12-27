@@ -7,7 +7,7 @@ import {
   eccube2Admin,
   installBrowserDiagnostics,
 } from '../helpers/eccube-admin';
-import { EcCubeCustomer, eccube2Customer, eccube4Customer } from '../helpers/eccube-customer';
+import { EcCubeCustomer, eccube2Customer, eccube4Customer, setUpPasskeyFromPrompt } from '../helpers/eccube-customer';
 
 /**
  * EC-CUBE のプラグインを実際に動かして、申込から管理画面ログインまでを 1 本で通す。
@@ -227,7 +227,7 @@ for (const variant of VARIANTS) {
     const customer = variant.customer;
 
     test('会員がパスキーを登録し、パスキーで店舗にログインする', async ({ browser }) => {
-      test.setTimeout(180000);
+      test.setTimeout(300000);
       test.skip(
         !(await customer.isSupported(page, shopBaseUrl)),
         'このプラグインの版にはお客様用の設定欄がないためスキップ'
@@ -260,6 +260,27 @@ for (const variant of VARIANTS) {
         await customer.deletePasskey(customerPage, shopBaseUrl);
       } finally {
         await customerContext.close();
+      }
+
+      // パスワードでログインした直後の案内からも設定できる。上の会員は案内を通り過ぎて
+      // マイページから登録したので、別の会員で確かめる。
+      const promptEmail = `prompt-${expectedOrgCode}@e2e.ec-auth.io`;
+      await customer.createCustomer(page, shopBaseUrl, promptEmail, customerPassword);
+      const promptContext = await browser.newContext({ ignoreHTTPSErrors: true });
+      try {
+        await promptContext.credentials.install();
+        await installBrowserDiagnostics(promptContext);
+        const promptPage = await promptContext.newPage();
+        promptPage.on('console', (msg) => console.log(`[prompt:${msg.type()}] ${msg.text()}`));
+        promptPage.on('pageerror', (err) => console.log(`[prompt pageerror] ${err.message}`));
+
+        await customer.login(promptPage, shopBaseUrl, promptEmail, customerPassword);
+        if (await setUpPasskeyFromPrompt(promptPage)) {
+          await customer.logout(promptPage, shopBaseUrl);
+          await customer.passkeyLogin(promptPage, shopBaseUrl);
+        }
+      } finally {
+        await promptContext.close();
       }
     });
 
