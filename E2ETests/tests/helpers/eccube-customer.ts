@@ -56,6 +56,26 @@ export interface EcCubeCustomer {
 }
 
 /**
+ * パスワードでログインした直後に出る案内から、パスキーを設定する。4 系と 2 系で要素の ID は同じ。
+ *
+ * 案内を出さない版のプラグインでは何もせずに false を返す。
+ */
+export async function setUpPasskeyFromPrompt(page: Page): Promise<boolean> {
+  if ((await page.locator('#ecauth-passkey-setup').count()) === 0) {
+    return false;
+  }
+  await page.click('#ecauth-passkey-setup-button');
+  await expect(page.locator('#ecauth-passkey-setup-done')).toBeVisible({ timeout: 30000 });
+  // 「続ける」で、ログイン後に本来進むはずだった画面（マイページ）へ進む
+  await Promise.all([
+    page.waitForURL((url) => !url.pathname.includes('ecauth'), { timeout: 30000 }),
+    page.click('#ecauth-passkey-setup-continue'),
+  ]);
+  expect(new URL(page.url()).pathname).toMatch(/^\/mypage\//);
+  return true;
+}
+
+/**
  * マイページの一覧で「削除」を押し、確認に答える。確認の取り方がプラグインの版で違う。
  * 画面部品（auth-js 0.3.0）に載せ替える前の版は window.confirm、後の版は行の中の「削除する」。
  */
@@ -311,7 +331,8 @@ export const eccube2Customer: EcCubeCustomer = {
     await page.fill('#login_mypage input[name="login_email"]', email);
     await page.fill('#login_mypage input[name="login_pass"]', password);
     await page.click('#login_mypage #log');
-    await expect(page.locator('.nav_ecauth_passkey')).toBeVisible({ timeout: 30000 });
+    // パスキーを持たない会員は、マイページの前にパスキーの設定の案内へ進む版がある
+    await expect(page.locator('.nav_ecauth_passkey, #ecauth-passkey-setup').first()).toBeVisible({ timeout: 30000 });
   },
 
   async registerPasskey(page, shopBaseUrl, password) {
