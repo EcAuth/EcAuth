@@ -55,6 +55,22 @@ export interface EcCubeCustomer {
   expectPasskeyRemoved(page: Page, shopBaseUrl: string): Promise<void>;
 }
 
+/**
+ * マイページの一覧で「削除」を押し、確認に答える。確認の取り方がプラグインの版で違う。
+ * 画面部品（auth-js 0.3.0）に載せ替える前の版は window.confirm、後の版は行の中の「削除する」。
+ */
+async function clickDeletePasskey(page: Page): Promise<void> {
+  const inlineConfirm = page.locator('.ecauth-ui-confirm [data-ecauth-confirm]').first();
+  const usesInlineConfirm = (await inlineConfirm.count()) > 0;
+  if (!usesInlineConfirm) {
+    page.once('dialog', (dialog) => dialog.accept());
+  }
+  await page.click('.ecauth-passkey-delete button[type="submit"]');
+  if (usesInlineConfirm) {
+    await inlineConfirm.click();
+  }
+}
+
 const PASSKEY_LIST_4 = '#ecauth-passkey-list li';
 
 export const eccube4Customer: EcCubeCustomer = {
@@ -139,8 +155,7 @@ export const eccube4Customer: EcCubeCustomer = {
 
   async deletePasskey(page, shopBaseUrl) {
     await page.goto(`${shopBaseUrl}/mypage/ecauth/passkey`);
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.click('.ecauth-passkey-delete button[type="submit"]');
+    await clickDeletePasskey(page);
     await expect(page.locator('#ecauth-passkey-success')).toBeVisible({ timeout: 30000 });
     // 一覧の取得に失敗したときも件数は 0 になるので、空と分かったときだけ出る文で確かめる
     await expect(page.getByText('登録済みのパスキーはありません。')).toBeVisible();
@@ -335,8 +350,7 @@ export const eccube2Customer: EcCubeCustomer = {
 
   async deletePasskey(page, shopBaseUrl) {
     await page.goto(`${shopBaseUrl}/mypage/ecauth_passkey.php`);
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.click('.ecauth-passkey-delete button[type="submit"]');
+    await clickDeletePasskey(page);
     await expect(page.locator('#ecauth-passkey-success')).toBeVisible({ timeout: 30000 });
     // 一覧の取得に失敗したときも件数は 0 になるので、空と分かったときだけ出る文で確かめる
     await expect(page.getByText('登録済みのパスキーはありません。')).toBeVisible();
