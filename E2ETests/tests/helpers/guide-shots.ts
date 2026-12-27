@@ -43,16 +43,23 @@ async function swapTestEmails(page: Page, restore: boolean): Promise<void> {
   );
 }
 
-/**
- * @param selector 撮る要素。省くと本文の領域（無ければページ全体）
- */
-export async function guideShot(page: Page, name: string, selector?: string): Promise<void> {
+interface GuideShotOptions {
+  /** 撮る前に開く URL。撮るためだけの移動は、ここに渡して撮影と同じ扱い（無効なら何もしない、失敗しても落とさない）にする */
+  url?: string;
+  /** 撮る要素。省くと本文の領域（無ければページ全体） */
+  selector?: string;
+}
+
+export async function guideShot(page: Page, name: string, options: GuideShotOptions = {}): Promise<void> {
   if (!process.env.GUIDE_SHOTS) {
     return;
   }
   try {
+    if (options.url) {
+      await page.goto(options.url);
+    }
     await swapTestEmails(page, false);
-    for (const candidate of selector ? [selector] : MAIN_SELECTORS) {
+    for (const candidate of options.selector ? [options.selector] : MAIN_SELECTORS) {
       const main = page.locator(candidate).first();
       if ((await main.count()) > 0) {
         await main.screenshot({ path: path.join(OUT, `${name}.png`) });
