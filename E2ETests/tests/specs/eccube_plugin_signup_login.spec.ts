@@ -8,6 +8,7 @@ import {
   installBrowserDiagnostics,
 } from '../helpers/eccube-admin';
 import { EcCubeCustomer, eccube2Customer, eccube4Customer, setUpPasskeyFromPrompt } from '../helpers/eccube-customer';
+import { guideShot } from '../helpers/guide-shots';
 
 /**
  * EC-CUBE のプラグインを実際に動かして、申込から管理画面ログインまでを 1 本で通す。
@@ -47,6 +48,8 @@ interface Variant {
   callbackPath: string;
   admin: EcCubeAdmin;
   customer: EcCubeCustomer;
+  /** 導入ガイド用の画像（guideShot）で開く、お客様側の画面のパス */
+  customerPaths: { login: string; passkey: string };
 }
 
 const VARIANTS: Variant[] = [
@@ -59,6 +62,7 @@ const VARIANTS: Variant[] = [
     callbackPath: '/ecauth/callback',
     admin: eccube4Admin,
     customer: eccube4Customer,
+    customerPaths: { login: '/mypage/login', passkey: '/mypage/ecauth/passkey' },
   },
   {
     label: 'EC-CUBE 2系',
@@ -69,6 +73,7 @@ const VARIANTS: Variant[] = [
     callbackPath: '/ecauth/callback.php',
     admin: eccube2Admin,
     customer: eccube2Customer,
+    customerPaths: { login: '/mypage/login.php', passkey: '/mypage/ecauth_passkey.php' },
   },
 ];
 
@@ -252,8 +257,16 @@ for (const variant of VARIANTS) {
         customerPage.on('console', (msg) => console.log(`[customer:${msg.type()}] ${msg.text()}`));
         customerPage.on('pageerror', (err) => console.log(`[customer pageerror] ${err.message}`));
 
+        // 導入ガイド用の画像（GUIDE_SHOTS=1 のときだけ撮る）
+        const shot = `eccube${variant.ecCubeVersion}-customer`;
+        await guideShot(customerPage, `${shot}-login`, { url: `${shopBaseUrl}${variant.customerPaths.login}` });
+
         await customer.login(customerPage, shopBaseUrl, customerEmail, customerPassword);
+        await guideShot(customerPage, `${shot}-passkey-empty`, {
+          url: `${shopBaseUrl}${variant.customerPaths.passkey}`,
+        });
         await customer.registerPasskey(customerPage, shopBaseUrl, customerPassword);
+        await guideShot(customerPage, `${shot}-passkey-registered`);
         await customer.logout(customerPage, shopBaseUrl);
         await customer.passkeyLogin(customerPage, shopBaseUrl);
         await customer.reauthenticate(customerPage, shopBaseUrl);
@@ -275,6 +288,9 @@ for (const variant of VARIANTS) {
         promptPage.on('pageerror', (err) => console.log(`[prompt pageerror] ${err.message}`));
 
         await customer.login(promptPage, shopBaseUrl, promptEmail, customerPassword);
+        await guideShot(promptPage, `eccube${variant.ecCubeVersion}-customer-setup-prompt`, {
+          selector: '#ecauth-passkey-setup',
+        });
         if (await setUpPasskeyFromPrompt(promptPage)) {
           await customer.logout(promptPage, shopBaseUrl);
           await customer.passkeyLogin(promptPage, shopBaseUrl);
