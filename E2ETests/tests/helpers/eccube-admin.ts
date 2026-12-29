@@ -232,7 +232,13 @@ export const eccube4Admin: EcCubeAdmin = {
 export const ADMIN_BASE_2 = process.env.E2E_ECCUBE2_ADMIN_BASE || '/admin/';
 const ADMIN_BASE_2_RE = ADMIN_BASE_2.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** 2 系のプラグイン設定は「オーナーズストア > プラグイン」からのポップアップだが、直リンクでも同じ画面が出る */
-export const PLUGIN_ID_2 = process.env.E2E_ECCUBE2_PLUGIN_ID || '10000';
+/**
+ * 最初に入れたプラグインの plugin_id は DB で違う。PostgreSQL は 10000、MySQL は 10001 になる
+ * （本体の eccube_install.sh が、MySQL ではシーケンス表に 10000 を入れた状態から採番するため）。
+ * E2E_ECCUBE_DB は eccube-e2e.sh が .e2e-eccube.env から読み込んで渡す。
+ */
+export const PLUGIN_ID_2 =
+  process.env.E2E_ECCUBE2_PLUGIN_ID || (process.env.E2E_ECCUBE_DB === 'mysql' ? '10001' : '10000');
 
 /**
  * 2 系の管理画面は、保存の結果を tpl_onload の alert で知らせる。

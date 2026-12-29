@@ -307,6 +307,16 @@ cd E2ETests && pnpm exec playwright test tests/specs/signup_client_b2b_login.spe
 CI は `.github/workflows/eccube_plugin_e2e.yml`（`main.yml` から呼ばれる）。プラグインの ref と
 package-api 経由インストールを `workflow_dispatch` の入力で切り替えられる。
 
+EC-CUBE 側の DB は PostgreSQL が既定で、CI は MySQL でも回す（`db: [pgsql, mysql]` のマトリクス）。
+プラグインには DB ごとに分かれるコード（会員の同期で行をロックするときの待ち時間の設定、列・索引・表の作成）が
+あり、会員の登録・変更・退会まで通すこの E2E でないと MySQL 側を通らない。手元で MySQL にするには
+`E2E_ECCUBE_DB` を付けて起動する（`compose.e2e-eccube.mysql.yaml` を重ねる）。選んだ DB は
+`.e2e-eccube.env` に残るので、`test` / `logs` / `down` には付けなくてよい。
+
+```bash
+E2E_ECCUBE_DB=mysql ./E2ETests/scripts/eccube-e2e.sh up
+```
+
 #### package-api（検証キー）経由でローカル実行する
 
 オーナーズストアのリリース申請で発行される検証キー（`X-ECCUBE-KEY`）を渡すと、4 系プラグインを

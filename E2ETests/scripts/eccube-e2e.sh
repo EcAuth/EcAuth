@@ -5,6 +5,9 @@
 #   ./E2ETests/scripts/eccube-e2e.sh up            # ホスト名を採番して compose を起動
 #   ./E2ETests/scripts/eccube-e2e.sh test [args]   # Playwright を実行（args はそのまま渡す）
 #   ./E2ETests/scripts/eccube-e2e.sh logs [svc]
+#   ./E2ETests/scripts/eccube-e2e.sh exec <svc> <cmd...>   # コンテナの中でコマンドを実行
+#
+#   E2E_ECCUBE_DB=mysql ./E2ETests/scripts/eccube-e2e.sh up   # EC-CUBE 側の DB を MySQL にする（既定は pgsql）
 #   ./E2ETests/scripts/eccube-e2e.sh down          # 停止（ボリュームも削除）
 #
 # ホスト名を up の時点で確定させるのは、Caddy のサイトアドレスと docker network
@@ -20,11 +23,23 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STATE_FILE="${ROOT}/.e2e-eccube.env"
 ENV_TEMPLATE="${E2E_ENV_TEMPLATE:-${ROOT}/.env.dev.tpl}"
 
+# EC-CUBE 側の DB は E2E_ECCUBE_DB で選ぶ（pgsql が既定。mysql なら上書き用の compose を重ねる）。
+# up のときに決めて .e2e-eccube.env に残すので、test / logs / down は同じ構成を見る。
+set_compose_files() {
+    COMPOSE_FILES=(-f "${ROOT}/compose.yaml" -f "${ROOT}/compose.e2e-eccube.yaml")
+    case "${E2E_ECCUBE_DB:-pgsql}" in
+        pgsql) ;;
+        mysql) COMPOSE_FILES+=(-f "${ROOT}/compose.e2e-eccube.mysql.yaml") ;;
+        *)
+            echo "E2E_ECCUBE_DB には pgsql か mysql を指定してください（指定: ${E2E_ECCUBE_DB}）" >&2
+            exit 2
+            ;;
+    esac
+}
+
 compose() {
-    docker compose -p ec-auth \
-        -f "${ROOT}/compose.yaml" \
-        -f "${ROOT}/compose.e2e-eccube.yaml" \
-        "$@"
+    set_compose_files
+    docker compose -p ec-auth "${COMPOSE_FILES[@]}" "$@"
 }
 
 # 採番した設定を環境へ載せる。無ければ理由を添えて止める（暗黙の既定値を作らない）。
@@ -44,7 +59,17 @@ cmd_up() {
     # e2e-{RUN_ID}-shop4-test のようにホストから導出される（DeriveOrganizationCode）。
     local run_id="${E2E_RUN_ID:-$(date +%s)-$RANDOM}"
 
-    # ボリューム名（eccube4-pg / eccube2-pg / eccube2-vendor / caddy-data）は RUN_ID に
+    # 今回の DB を先に控える。下の cmd_down が前回の設定を読み込むと、E2E_ECCUBE_DB が前回の値に変わる。
+    local eccube_db="${E2E_ECCUBE_DB:-pgsql}"
+    case "${eccube_db}" in
+        pgsql|mysql) ;;
+        *)
+            echo "E2E_ECCUBE_DB には pgsql か mysql を指定してください（指定: ${eccube_db}）" >&2
+            exit 2
+            ;;
+    esac
+
+    # ボリューム名（eccube4-pg / eccube2-pg / eccube4-mysql / eccube2-mysql / eccube2-vendor / caddy-data）は RUN_ID に
     # 紐付かない固定名なので、down を挟まずに up を再実行すると、新しいホスト名に対して
     # 前回の EC-CUBE DB（プラグイン設定を含む）が残ったまま起動してしまう。
     # 「無設定から始める」ことがこのテストの前提なので、残骸を検知したら作り直す。
@@ -65,23 +90,23 @@ E2E_ECCUBE2_TENANT_HOST=e2e-${run_id}-shop2-test.ec-auth.io
 E2E_ECCUBE4_PLUGIN_DIR=${E2E_ECCUBE4_PLUGIN_DIR:-../ec-cube4-ecauth}
 E2E_ECCUBE2_PLUGIN_DIR=${E2E_ECCUBE2_PLUGIN_DIR:-../ec-cube2-ecauth}
 E2E_HTTPS_PORT=${E2E_HTTPS_PORT:-14443}
+E2E_ECCUBE_DB=${eccube_db}
 EOF
     load_state
 
     echo "[eccube-e2e] RUN_ID=${E2E_RUN_ID}"
     echo "[eccube-e2e] 4系 shop=${E2E_ECCUBE4_SHOP_HOST} tenant=${E2E_ECCUBE4_TENANT_HOST}"
     echo "[eccube-e2e] 2系 shop=${E2E_ECCUBE2_SHOP_HOST} tenant=${E2E_ECCUBE2_TENANT_HOST}"
+    echo "[eccube-e2e] EC-CUBE の DB=${E2E_ECCUBE_DB}"
 
     # identityprovider 側のシークレットは op run で注入する（平文 .env は作らない）。
     # CI など op を使わない環境では E2E_SKIP_OP=1 で素の docker compose に落とす。
     if [ "${E2E_SKIP_OP:-}" = "1" ]; then
         compose up -d --build --wait
     else
+        set_compose_files
         op run --env-file="${ENV_TEMPLATE}" -- \
-            docker compose -p ec-auth \
-                -f "${ROOT}/compose.yaml" \
-                -f "${ROOT}/compose.e2e-eccube.yaml" \
-                up -d --build --wait
+            docker compose -p ec-auth "${COMPOSE_FILES[@]}" up -d --build --wait
     fi
 
     # --wait は healthcheck を持たないサービスを「起動した」としか見ない。EC-CUBE は
@@ -128,6 +153,12 @@ cmd_logs() {
     compose logs --no-color "$@"
 }
 
+# コンテナの中でコマンドを実行する（端末は割り当てない。出力をそのまま受け取るため）。
+cmd_exec() {
+    load_state
+    compose exec -T "$@"
+}
+
 cmd_down() {
     if [ -f "${STATE_FILE}" ]; then
         load_state
@@ -147,8 +178,9 @@ case "${1:-}" in
     test) shift; cmd_test "$@" ;;
     logs) shift; cmd_logs "$@" ;;
     down) shift; cmd_down "$@" ;;
+    exec) shift; cmd_exec "$@" ;;
     *)
-        echo "usage: $0 {up|test|logs|down} [args...]" >&2
+        echo "usage: $0 {up|test|logs|exec|down} [args...]" >&2
         exit 2
         ;;
 esac
