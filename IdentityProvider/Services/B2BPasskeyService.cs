@@ -583,9 +583,12 @@ namespace IdentityProvider.Services
                 }
 
                 _logger.LogInformation(
-                    "Registered passkey for B2BUser {Subject}, CredentialId: {CredentialId}",
+                    "Registered passkey for B2BUser {Subject}, CredentialId: {CredentialId}, ClientId: {ClientId}, AaGuid: {AaGuid}, UserVerified: {UserVerified}",
                     challenge.Subject,
-                    WebEncoders.Base64UrlEncode(result.Id));
+                    WebEncoders.Base64UrlEncode(result.Id),
+                    request.ClientId,
+                    result.AaGuid,
+                    ReadUserVerified(() => AuthenticatorAttestationResponse.Parse(request.AttestationResponse).AttestationObject.AuthData));
 
                 return new IB2BPasskeyService.RegistrationVerifyResult
                 {
@@ -1055,9 +1058,12 @@ namespace IdentityProvider.Services
                 }
 
                 _logger.LogInformation(
-                    "Authenticated B2BUser {Subject} with credential {CredentialId}",
+                    "Authenticated B2BUser {Subject} with credential {CredentialId}, ClientId: {ClientId}, AaGuid: {AaGuid}, UserVerified: {UserVerified}",
                     credential.B2BSubject,
-                    WebEncoders.Base64UrlEncode(credential.CredentialId));
+                    WebEncoders.Base64UrlEncode(credential.CredentialId),
+                    request.ClientId,
+                    credential.AaGuid,
+                    ReadUserVerified(() => AuthenticatorData.Parse(request.AssertionResponse.Response.AuthenticatorData)));
 
                 return new IB2BPasskeyService.AuthenticationVerifyResult
                 {
@@ -1176,6 +1182,23 @@ namespace IdentityProvider.Services
             {
                 throw new InvalidOperationException(
                     "お客様ログイン用の Client ID では管理者のパスキーを利用できません。管理者ログイン用の Client ID を設定してください。");
+            }
+        }
+
+        /// <summary>
+        /// UV（本人確認）フラグをログ用に読む。userVerification を required に変えられるかを、本番の
+        /// 実績で判断するために使う（EcAuthDocs#194）。検証は済んでいて、登録では保存も終わっているので、
+        /// 読めなくても例外にせず null を返す（呼び出し元の catch に入ると、成功した操作が失敗として返る）。
+        /// </summary>
+        private static bool? ReadUserVerified(Func<AuthenticatorData> parse)
+        {
+            try
+            {
+                return parse().UserVerified;
+            }
+            catch (Exception)
+            {
+                return null;
             }
         }
 

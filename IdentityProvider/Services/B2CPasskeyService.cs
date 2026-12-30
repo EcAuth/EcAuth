@@ -1,5 +1,6 @@
 using System.Text;
 using Fido2NetLib;
+using Fido2NetLib.Exceptions;
 using Fido2NetLib.Objects;
 using IdentityProvider.Data;
 using IdentityProvider.Exceptions;
@@ -16,6 +17,11 @@ namespace IdentityProvider.Services
         // App Insights の traces で集計できるよう、B2B（Passkey.Verify.Failed）と同じ形にする。
         private const string VerifyFailedLogTemplate =
             "B2CPasskey.Verify.Failed: clientId={ClientId} sessionId={SessionId} reason={FailureReason}";
+
+        // B2C はパスキーだけでログインが完了するので、端末を持っているだけでは通さない。
+        // ブラウザに渡す options と、verify で Fido2 に渡す OriginalOptions の両方に指定する。
+        // Fido2.NetLib は OriginalOptions が Required のときだけ UV フラグを確かめる。
+        private const UserVerificationRequirement UserVerification = UserVerificationRequirement.Required;
 
         private readonly EcAuthDbContext _context;
         private readonly IWebAuthnChallengeService _challengeService;
@@ -87,7 +93,7 @@ namespace IdentityProvider.Services
                     // ログインは識別子を渡さない discoverable credential だけなので必須にする。
                     // authenticatorAttachment は指定しない（スマートフォンやセキュリティキーも使える）。
                     ResidentKey = ResidentKeyRequirement.Required,
-                    UserVerification = UserVerificationRequirement.Preferred
+                    UserVerification = UserVerification
                 },
                 Attestation = AttestationConveyancePreference.None,
                 ExcludeCredentials = excludeCredentials,
@@ -114,7 +120,8 @@ namespace IdentityProvider.Services
                         Challenge = WebEncoders.Base64UrlDecode(challenge.Challenge),
                         Rp = new PublicKeyCredentialRpEntity(challenge.RpId!, RpName(client)),
                         User = new Fido2User { Id = Encoding.UTF8.GetBytes(subject), Name = subject, DisplayName = subject },
-                        PubKeyCredParams = PubKeyCredParam.Defaults
+                        PubKeyCredParams = PubKeyCredParam.Defaults,
+                        AuthenticatorSelection = new AuthenticatorSelection { UserVerification = UserVerification }
                     },
                     // 重複はこのあと DB の一意制約と合わせて確かめる
                     IsCredentialIdUniqueToUserCallback = (_, _) => Task.FromResult(true)
@@ -213,7 +220,7 @@ namespace IdentityProvider.Services
                 RpId = rpId,
                 // 認証なしで呼べるので、登録の有無や件数が分かる値は返さない
                 AllowCredentials = [],
-                UserVerification = UserVerificationRequirement.Preferred
+                UserVerification = UserVerification
             });
         }
 
@@ -261,7 +268,8 @@ namespace IdentityProvider.Services
                     {
                         Challenge = WebEncoders.Base64UrlDecode(challenge.Challenge),
                         RpId = challenge.RpId,
-                        AllowCredentials = []
+                        AllowCredentials = [],
+                        UserVerification = UserVerification
                     },
                     StoredPublicKey = credential.PublicKey,
                     StoredSignatureCounter = credential.SignCount,
@@ -342,6 +350,10 @@ namespace IdentityProvider.Services
         private B2CPasskeyException VerificationFailed(
             Exception? ex, Client client, string sessionId, string reason = "fido2_error")
         {
+            if (ex is Fido2VerificationException { Code: Fido2ErrorCode.UserVerificationRequirementNotMet })
+            {
+                reason = "user_verification_missing";
+            }
             _logger.LogWarning(ex, VerifyFailedLogTemplate, client.ClientId, sessionId, reason);
             return new B2CPasskeyException("invalid_request", "パスキーの検証に失敗しました。");
         }
