@@ -382,7 +382,7 @@ spec は受信口を直接触らず、`tests/helpers/mailbox.ts` の `Mailbox` �
 |------|-----|
 | ベース URL | `https://e2e-mail.ec-auth.io` |
 | 宛先 | `e2e-{RUN_ID}@e2e.ec-auth.io` |
-| 読み出しトークン | `op://EcAuth/ecauth-e2e-mailbox/api_token`（`Authorization: Bearer`） |
+| 読み出しトークン | `op://EcAuth-production/ecauth-e2e-mailbox/api_token`（`Authorization: Bearer`） |
 | API | `GET` / `DELETE /messages?to=<address>` |
 | レスポンス | `{"messages":[{to, from, subject, text, html, received_at}, ...]}` |
 

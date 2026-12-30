@@ -44,7 +44,7 @@ export async function createE2EMailbox(): Promise<Mailbox> {
   if (!token) {
     throw new Error(
       'E2E_MAILBOX_API_TOKEN が未設定です。' +
-        "op read 'op://EcAuth/ecauth-e2e-mailbox/api_token' の値を渡してください。"
+        "op read 'op://EcAuth-production/ecauth-e2e-mailbox/api_token' の値を渡してください。"
     );
   }
 
