@@ -27,6 +27,17 @@ env:
   AZURE_WEBAPP_PACKAGE_PATH: ./publish
 
 jobs:
+  # production の承認はジョブごとに求められるため、承認が要るジョブと同じ条件で、直前に Slack へ知らせる
+  notify-migrate:
+    if: contains(fromJSON('["migrate-only", "migrate-and-deploy"]'), inputs.action)
+    permissions: {}
+    uses: ./.github/workflows/notify_approval.yml
+    with:
+      job: migrate
+      action: ${{ inputs.action }}
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
   migrate:
     if: contains(fromJSON('["migrate-only", "migrate-and-deploy"]'), inputs.action)
     runs-on: ubuntu-latest
@@ -240,6 +251,21 @@ jobs:
           name: webapp
           path: ${{ env.AZURE_WEBAPP_PACKAGE_PATH }}
 
+  notify-deploy:
+    needs: [build, migrate]
+    if: |
+      always() &&
+      inputs.dry_run != true &&
+      needs.build.result == 'success' &&
+      (needs.migrate.result == 'success' || needs.migrate.result == 'skipped')
+    permissions: {}
+    uses: ./.github/workflows/notify_approval.yml
+    with:
+      job: deploy
+      action: ${{ inputs.action }}
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
   deploy:
     needs: [build, migrate]
     if: |
@@ -312,6 +338,21 @@ jobs:
           done
           echo "Health check failed after 10 attempts (last: healthz=$health discovery=$discovery jwks=$jwks)"
           exit 1
+
+  notify-verify:
+    needs: deploy
+    if: |
+      always() &&
+      inputs.dry_run != true &&
+      (needs.deploy.result == 'success' ||
+       (inputs.action == 'verify-only' && needs.deploy.result == 'skipped'))
+    permissions: {}
+    uses: ./.github/workflows/notify_approval.yml
+    with:
+      job: verify
+      action: ${{ inputs.action }}
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
 
   verify:
     needs: deploy

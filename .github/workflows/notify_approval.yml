@@ -1,0 +1,44 @@
+name: Notify Approval Request
+
+# production environment の承認が必要なジョブの直前に呼び、承認を Slack に依頼する。
+# 承認待ちのジョブ自身は承認されるまで動けないため、environment を持たない別のジョブから投稿する。
+on:
+  workflow_call:
+    inputs:
+      job:
+        description: '承認を待つジョブの名前'
+        required: true
+        type: string
+      action:
+        description: 'production.yml の action'
+        required: true
+        type: string
+    secrets:
+      SLACK_WEBHOOK_URL:
+        required: true
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify Slack
+        # 通知の失敗で本番デプロイの run を失敗扱いにしない（承認は GitHub の画面からできる）
+        continue-on-error: true
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          JOB: ${{ inputs.job }}
+          ACTION: ${{ inputs.action }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "$SLACK_WEBHOOK_URL" ]]; then
+            echo "::error::The SLACK_WEBHOOK_URL secret is not set"
+            exit 1
+          fi
+          jq -n --arg text ":raised_hand: *$GITHUB_REPOSITORY* - 本番の \`$JOB\` が承認待ちです
+          action: \`$ACTION\` / commit: \`${GITHUB_SHA:0:7}\` / 実行者: $GITHUB_ACTOR
+          <$RUN_URL|内容を確認して承認する>" '{text: $text}' |
+            curl -sS --fail --retry 3 --max-time 30 -o /dev/null \
+              -H 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL"
