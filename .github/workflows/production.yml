@@ -114,7 +114,7 @@ jobs:
           STAGING_MOCK_IDP_TOKEN_ENDPOINT: op://EcAuth/mockidp-staging/token_endpoint
           STAGING_MOCK_IDP_USERINFO_ENDPOINT: op://EcAuth/mockidp-staging/userinfo_endpoint
           # Azure credentials
-          AZURE_CLIENT_ID: op://skirnir-common/ecauth-workload-identity/AZURE_CLIENT_ID
+          AZURE_CLIENT_ID: op://skirnir-common/ecauth-deploy-production/AZURE_CLIENT_ID
           AZURE_TENANT_ID: op://skirnir-common/azure-subscription/AZURE_TENANT_ID
           AZURE_SUBSCRIPTION_ID: op://skirnir-common/azure-subscription/AZURE_SUBSCRIPTION_ID
 
@@ -268,7 +268,7 @@ jobs:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          AZURE_CLIENT_ID: op://skirnir-common/ecauth-workload-identity/AZURE_CLIENT_ID
+          AZURE_CLIENT_ID: op://skirnir-common/ecauth-deploy-production/AZURE_CLIENT_ID
           AZURE_TENANT_ID: op://skirnir-common/azure-subscription/AZURE_TENANT_ID
           AZURE_SUBSCRIPTION_ID: op://skirnir-common/azure-subscription/AZURE_SUBSCRIPTION_ID
           WEB_APP_SUFFIX: op://EcAuth/ecauth-prod-app/web_app_suffix

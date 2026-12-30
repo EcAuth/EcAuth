@@ -79,7 +79,7 @@ jobs:
           # SendGrid (Phase D-1 申込 API / D-2 マジックリンクで使用)
           SENDGRID_API_KEY: op://EcAuth/ecauth-staging-app/sendgrid_api_key
           # Azure credentials
-          AZURE_CLIENT_ID: op://skirnir-common/ecauth-workload-identity/AZURE_CLIENT_ID
+          AZURE_CLIENT_ID: op://skirnir-common/ecauth-deploy-staging/AZURE_CLIENT_ID
           AZURE_TENANT_ID: op://skirnir-common/azure-subscription/AZURE_TENANT_ID
           AZURE_SUBSCRIPTION_ID: op://skirnir-common/azure-subscription/AZURE_SUBSCRIPTION_ID
 
@@ -235,7 +235,7 @@ jobs:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          AZURE_CLIENT_ID: op://skirnir-common/ecauth-workload-identity/AZURE_CLIENT_ID
+          AZURE_CLIENT_ID: op://skirnir-common/ecauth-deploy-staging/AZURE_CLIENT_ID
           AZURE_TENANT_ID: op://skirnir-common/azure-subscription/AZURE_TENANT_ID
           AZURE_SUBSCRIPTION_ID: op://skirnir-common/azure-subscription/AZURE_SUBSCRIPTION_ID
           WEB_APP_SUFFIX: op://EcAuth/ecauth-staging-app/web_app_suffix
