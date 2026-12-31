@@ -27,6 +27,20 @@ cd E2ETests && pnpm install && pnpm exec playwright test
 - docs/ は EcAuthDocs リポジトリを clone したものです
 - 起動時に docs/ の内容を最新の main ブランチに更新してください
 
+### NuGet パッケージの更新とロックファイル
+
+依存は間接依存まで `packages.lock.json` に固定し、CI と Docker は `dotnet restore --locked-mode` で復元する。
+取得元は `nuget.config` の `packageSourceMapping` で限定し、`EcAuth.*` は GitHub Packages だけから取る。
+
+- `csproj` のパッケージを変えたら、`dotnet restore EcAuth.sln --force-evaluate` を実行し、変わった
+  `packages.lock.json` を一緒にコミットする
+- `NU1004` で CI が失敗したら、ロックファイルの更新漏れ。Dependabot の PR では、IdentityProvider を参照する
+  IdentityProvider.Test 側が更新されないことがある（dependabot/dependabot-core#12318）。PR のブランチで上のコマンドを
+  実行して push する
+- `NU1403` は、同じ版なのに中身が違うことを示す。ロックファイルを作り直して済ませず、原因を確かめる
+- `dotnet ef migrations bundle` を手元で実行すると、ロックファイルに `net10.0/linux-x64` の節が足される。コミットしない
+- GitHub の Dependabot alerts は NuGet のロックファイルを読まない。間接依存の脆弱性は、復元時の警告（`NU1901`〜`NU1904`）で確かめる
+
 ### 環境変数の配線ルール
 
 環境変数の値は 1Password で一元管理されているが、1Password から各ランタイムへの **配線（マッピング）** は以下の4箇所に分散している。新しい環境変数を追加・変更する場合は、**必ず全箇所を確認**すること。

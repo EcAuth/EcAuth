@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <!--
+      間接依存まで版とハッシュを packages.lock.json に固定する。CI と Docker は
+      dotnet restore を locked mode で実行し、ロックファイルと食い違えば失敗させる。
+      RestoreLockedMode をここや環境変数で有効にしないこと。dotnet ef migrations bundle が
+      実行環境用の依存を足して復元するため、Docker のビルドが失敗する。
+    -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>
