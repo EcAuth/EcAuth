@@ -40,7 +40,7 @@ namespace IdentityProvider.Controllers.Platform
             // 論理削除済み Organization の Client は解決しない。プラグインは接続先 IdP の
             // base_url をこのエンドポイントから得るため、ここで 404 にすることが
             // 「サイトを削除したらプラグインからの認証が止まる」の実効的な担保になる。
-            // Client 自体にはクエリフィルターが無く、ここも IgnoreQueryFilters で引いているため、
+            // テナントを特定する前に引くため IgnoreQueryFilters で Client のクエリフィルターを外しており、
             // Organization 側の DeletedAt 条件は明示的に書く必要がある。
             var result = await _context.Clients
                 .IgnoreQueryFilters()

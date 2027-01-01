@@ -65,6 +65,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "test-client-id",
                 ClientSecret = "test-secret",
                 AppName = "テストクライアント",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = 1,
                 AllowedRpIds = new List<string> { "shop.example.com", "admin.example.com" }
             };
@@ -1263,6 +1264,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "second-client-id",
                 ClientSecret = "second-secret",
                 AppName = "同一組織の別アプリ",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = 1,
                 AllowedRpIds = new List<string> { "shop.example.com" }
             };
@@ -1346,6 +1348,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "other-client-id",
                 ClientSecret = "other-secret",
                 AppName = "セッションを発行した別アプリ",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = 1,
                 AllowedRpIds = new List<string> { "shop.example.com" }
             };
@@ -1971,6 +1974,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "other-client-id",
                 ClientSecret = "other-secret",
                 AppName = "同一組織の別アプリ",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = 1,
                 AllowedRpIds = new List<string> { "shop.example.com" }
             };
@@ -2027,6 +2031,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "other-client-id",
                 ClientSecret = "other-secret",
                 AppName = "同一ドメインに同居する別アプリ",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = 1,
                 AllowedRpIds = new List<string> { "shop.example.com" }
             };
@@ -2089,6 +2094,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "orphan-client-id",
                 ClientSecret = "orphan-secret",
                 AppName = "Organization 未設定クライアント",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = null,
                 AllowedRpIds = new List<string> { "shop.example.com" }
             });
@@ -2646,6 +2652,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "sibling-client-id",
                 ClientSecret = "sibling-secret",
                 AppName = "同一ドメインに同居する別アプリ",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = 1,
                 AllowedRpIds = new List<string> { "shop.example.com" }
             };
@@ -2686,6 +2693,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "other-client-id",
                 ClientSecret = "other-secret",
                 AppName = "別クライアント",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = 1,
                 AllowedRpIds = new List<string> { "shop.example.com" }
             };
@@ -3211,6 +3219,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = "client2-id",
                 ClientSecret = "client2-secret",
                 AppName = "第二クライアント",
+                SubjectType = SubjectType.B2B,
                 OrganizationId = 2,
                 Organization = org2,
                 AllowedRpIds = new List<string> { "shop2.example.com" }
@@ -3331,6 +3340,45 @@ namespace IdentityProvider.Test.Services
             Assert.NotNull(result);
             Assert.Equal("session-123", result.SessionId);
             Assert.NotNull(result.Options);
+        }
+
+        #endregion
+
+        #region お客様ログイン用 Client の拒否（EcAuth#602）
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task CreateOptions_CustomerClient_IsRejectedWithoutChallenge(bool registration)
+        {
+            _client.SubjectType = SubjectType.B2C;
+            await _context.SaveChangesAsync();
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                if (registration)
+                {
+                    await _service.CreateRegistrationOptionsAsync(new IB2BPasskeyService.RegistrationOptionsRequest
+                    {
+                        ClientId = _client.ClientId,
+                        RpId = "shop.example.com",
+                        B2BSubject = TestB2BSubject,
+                        ExternalId = "1"
+                    });
+                }
+                else
+                {
+                    await _service.CreateAuthenticationOptionsAsync(new IB2BPasskeyService.AuthenticationOptionsRequest
+                    {
+                        ClientId = _client.ClientId,
+                        RpId = "shop.example.com"
+                    });
+                }
+            });
+
+            Assert.Contains("管理者ログイン用の Client ID", ex.Message);
+            _mockChallengeService.Verify(
+                x => x.GenerateChallengeAsync(It.IsAny<IWebAuthnChallengeService.ChallengeRequest>()), Times.Never);
         }
 
         #endregion

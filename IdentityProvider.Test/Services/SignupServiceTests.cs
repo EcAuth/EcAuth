@@ -679,8 +679,10 @@ namespace IdentityProvider.Test.Services
             Assert.Equal(B2BIssuerKey.ForClient(AccountsClientId), identity.IssuerKey);
             Assert.Equal(AccountsClientId, identity.ClientId);
             Assert.Equal(ExternalIdHasher.Hash(account.Email), identity.ExternalId);
-            // 顧客 Org の Client が 1 つ作られる（受付テナントの管理コンソール Client は除く）
-            Assert.Single(await context.Clients.IgnoreQueryFilters().Where(c => c.OrganizationId != 1).ToListAsync());
+            // 顧客 Org に管理画面用とフロント用の Client が 1 つずつ作られる（受付テナントの管理コンソール Client は除く）
+            var subjectTypes = await context.Clients.IgnoreQueryFilters()
+                .Where(c => c.OrganizationId != 1).OrderBy(c => c.Id).Select(c => c.SubjectType).ToListAsync();
+            Assert.Equal(new[] { SubjectType.B2B, SubjectType.B2C }, subjectTypes);
             Assert.Single(await context.RsaKeyPairs.IgnoreQueryFilters().ToListAsync());
             Assert.Single(await context.AccountOrganizations.ToListAsync());
         }
@@ -960,10 +962,13 @@ namespace IdentityProvider.Test.Services
                 .Include(c => c.RedirectUris)
                 .ToListAsync();
 
-            var production = clients.Single(c => c.Organization!.Code == "shop-example-jp");
-            var sandbox = clients.Single(c => c.Organization!.Code == "test-example-jp-sandbox");
-            Assert.Equal("https://shop.example.jp/ecauth/callback.php", production.RedirectUris!.Single().Uri);
-            Assert.Equal("https://test.example.jp/store/ecauth/callback.php", sandbox.RedirectUris!.Single().Uri);
+            var production = clients.Where(c => c.Organization!.Code == "shop-example-jp").ToList();
+            var sandbox = clients.Where(c => c.Organization!.Code == "test-example-jp-sandbox").ToList();
+            // 管理画面用とフロント用の 2 件ずつ。どちらも自分のサイトのコールバックを持つ。
+            Assert.Equal(2, production.Count);
+            Assert.Equal(2, sandbox.Count);
+            Assert.All(production, c => Assert.Equal("https://shop.example.jp/ecauth/callback.php", c.RedirectUris!.Single().Uri));
+            Assert.All(sandbox, c => Assert.Equal("https://test.example.jp/store/ecauth/callback.php", c.RedirectUris!.Single().Uri));
         }
 
         // ---- ConfirmAsync 異常系 ----

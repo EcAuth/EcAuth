@@ -61,6 +61,16 @@ namespace IdentityProvider.Models
         [MaxLength(10)]
         public string? CodeChallengeMethod { get; set; }
 
+        /// <summary>
+        /// 認証方式（<see cref="MonthlyActiveUser.AuthMethod"/> と同じ値）。/v1/token が MAU の記録に渡す。
+        /// 同じ B2C Client でもパスキーとソーシャルログインがあり、SubjectType からは判別できないため、
+        /// 認証した時点で記録する。null のときは SubjectType から推論する。
+        /// </summary>
+        [Column("auth_method")]
+        [MaxLength(MonthlyActiveUser.AuthMethodMaxLength)]
+        [Microsoft.EntityFrameworkCore.Unicode(false)]
+        public string? AuthMethod { get; set; }
+
         [Column("expires_at")]
         public DateTimeOffset ExpiresAt { get; set; }
 

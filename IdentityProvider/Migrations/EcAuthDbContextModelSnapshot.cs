@@ -17,7 +17,7 @@ namespace IdentityProvider.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.14")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -273,6 +273,12 @@ namespace IdentityProvider.Migrations
                         .HasColumnType("nvarchar(255)")
                         .HasColumnName("code");
 
+                    b.Property<string>("AuthMethod")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("auth_method");
+
                     b.Property<int>("ClientId")
                         .HasColumnType("int")
                         .HasColumnName("client_id");
@@ -493,6 +499,77 @@ namespace IdentityProvider.Migrations
                         .IsUnique();
 
                     b.ToTable("b2b_user_identity");
+                });
+
+            modelBuilder.Entity("IdentityProvider.Models.B2CPasskeyCredential", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<Guid>("AaGuid")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("aa_guid");
+
+                    b.Property<int>("ClientId")
+                        .HasColumnType("int")
+                        .HasColumnName("client_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<byte[]>("CredentialId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(900)")
+                        .HasColumnName("credential_id");
+
+                    b.Property<string>("DeviceName")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("device_name");
+
+                    b.Property<string>("EcAuthSubject")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("ecauth_subject");
+
+                    b.Property<DateTimeOffset?>("LastUsedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("last_used_at");
+
+                    b.Property<byte[]>("PublicKey")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)")
+                        .HasColumnName("public_key");
+
+                    b.Property<bool?>("ResidentKey")
+                        .HasColumnType("bit")
+                        .HasColumnName("resident_key");
+
+                    b.Property<long>("SignCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sign_count");
+
+                    b.Property<string>("TransportsJson")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("transports");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientId");
+
+                    b.HasIndex("CredentialId")
+                        .IsUnique();
+
+                    b.HasIndex("EcAuthSubject");
+
+                    b.ToTable("b2c_passkey_credential");
                 });
 
             modelBuilder.Entity("IdentityProvider.Models.BillingInvoice", b =>
@@ -801,6 +878,12 @@ namespace IdentityProvider.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("ClientId")
+                        .HasMaxLength(512)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(512)")
+                        .HasColumnName("client_id");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("created_at");
@@ -810,6 +893,10 @@ namespace IdentityProvider.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)")
                         .HasColumnName("email_hash");
+
+                    b.Property<DateTimeOffset?>("EmailVerifiedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("email_verified_at");
 
                     b.Property<int>("OrganizationId")
                         .HasColumnType("int")
@@ -825,15 +912,72 @@ namespace IdentityProvider.Migrations
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("updated_at");
 
+                    b.Property<string>("VerifiedEmailHash")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("verified_email_hash");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId");
 
                     b.HasIndex("Subject")
                         .IsUnique();
 
-                    b.HasIndex("OrganizationId", "EmailHash")
-                        .IsUnique();
+                    b.HasIndex("ClientId", "EmailHash");
 
                     b.ToTable("ecauth_user");
+                });
+
+            modelBuilder.Entity("IdentityProvider.Models.EcAuthUserIdentity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ClientId")
+                        .HasMaxLength(512)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(512)")
+                        .HasColumnName("client_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("EcAuthSubject")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("ecauth_subject");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("external_id");
+
+                    b.Property<string>("IssuerKey")
+                        .IsRequired()
+                        .HasMaxLength(645)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(645)")
+                        .HasColumnName("issuer_key");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientId");
+
+                    b.HasIndex("EcAuthSubject");
+
+                    b.HasIndex("IssuerKey", "ExternalId")
+                        .IsUnique();
+
+                    b.ToTable("ecauth_user_identity");
                 });
 
             modelBuilder.Entity("IdentityProvider.Models.ExternalIdpMapping", b =>
@@ -1099,6 +1243,18 @@ namespace IdentityProvider.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("name");
+
+                    b.Property<string>("ProviderType")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("provider_type");
+
+                    b.Property<string>("SubjectNamespace")
+                        .HasMaxLength(128)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("subject_namespace");
 
                     b.Property<string>("TokenEndpoint")
                         .HasColumnType("nvarchar(max)")
@@ -1501,6 +1657,11 @@ namespace IdentityProvider.Migrations
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("expires_at");
 
+                    b.Property<string>("RegistrationContextJson")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("registration_context");
+
                     b.Property<string>("RpId")
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)")
@@ -1649,6 +1810,26 @@ namespace IdentityProvider.Migrations
                     b.Navigation("B2BUser");
                 });
 
+            modelBuilder.Entity("IdentityProvider.Models.B2CPasskeyCredential", b =>
+                {
+                    b.HasOne("IdentityProvider.Models.Client", "Client")
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("IdentityProvider.Models.EcAuthUser", "EcAuthUser")
+                        .WithMany()
+                        .HasForeignKey("EcAuthSubject")
+                        .HasPrincipalKey("Subject")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Client");
+
+                    b.Navigation("EcAuthUser");
+                });
+
             modelBuilder.Entity("IdentityProvider.Models.BillingInvoiceLine", b =>
                 {
                     b.HasOne("IdentityProvider.Models.BillingInvoice", "Invoice")
@@ -1678,6 +1859,18 @@ namespace IdentityProvider.Migrations
                         .IsRequired();
 
                     b.Navigation("Organization");
+                });
+
+            modelBuilder.Entity("IdentityProvider.Models.EcAuthUserIdentity", b =>
+                {
+                    b.HasOne("IdentityProvider.Models.EcAuthUser", "EcAuthUser")
+                        .WithMany("Identities")
+                        .HasForeignKey("EcAuthSubject")
+                        .HasPrincipalKey("Subject")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("EcAuthUser");
                 });
 
             modelBuilder.Entity("IdentityProvider.Models.ExternalIdpMapping", b =>
@@ -1824,6 +2017,8 @@ namespace IdentityProvider.Migrations
             modelBuilder.Entity("IdentityProvider.Models.EcAuthUser", b =>
                 {
                     b.Navigation("ExternalIdpMappings");
+
+                    b.Navigation("Identities");
                 });
 
             modelBuilder.Entity("IdentityProvider.Models.OpenIdProvider", b =>

@@ -107,6 +107,8 @@ namespace IdentityProvider.Services
             if (client.OrganizationId == null)
                 throw new InvalidOperationException($"Client has no associated Organization: {request.ClientId}");
 
+            EnsureNotCustomerClient(client);
+
             // RP ID検証（ドメイン名は大文字小文字を区別しない: RFC 4343）
             if (!client.AllowedRpIds.Contains(rpId, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"RpId is not allowed for this client: {rpId}");
@@ -581,9 +583,12 @@ namespace IdentityProvider.Services
                 }
 
                 _logger.LogInformation(
-                    "Registered passkey for B2BUser {Subject}, CredentialId: {CredentialId}",
+                    "Registered passkey for B2BUser {Subject}, CredentialId: {CredentialId}, ClientId: {ClientId}, AaGuid: {AaGuid}, UserVerified: {UserVerified}",
                     challenge.Subject,
-                    WebEncoders.Base64UrlEncode(result.Id));
+                    WebEncoders.Base64UrlEncode(result.Id),
+                    request.ClientId,
+                    result.AaGuid,
+                    ReadUserVerified(() => AuthenticatorAttestationResponse.Parse(request.AttestationResponse).AttestationObject.AuthData));
 
                 return new IB2BPasskeyService.RegistrationVerifyResult
                 {
@@ -636,6 +641,8 @@ namespace IdentityProvider.Services
             // 発行してから verify で落とすのではなく、options 発行前に明示的に弾く。
             if (client.OrganizationId == null)
                 throw new InvalidOperationException($"Client has no associated Organization: {request.ClientId}");
+
+            EnsureNotCustomerClient(client);
 
             // RP ID検証（ドメイン名は大文字小文字を区別しない: RFC 4343）
             if (!client.AllowedRpIds.Contains(rpId, StringComparer.OrdinalIgnoreCase))
@@ -1051,9 +1058,12 @@ namespace IdentityProvider.Services
                 }
 
                 _logger.LogInformation(
-                    "Authenticated B2BUser {Subject} with credential {CredentialId}",
+                    "Authenticated B2BUser {Subject} with credential {CredentialId}, ClientId: {ClientId}, AaGuid: {AaGuid}, UserVerified: {UserVerified}",
                     credential.B2BSubject,
-                    WebEncoders.Base64UrlEncode(credential.CredentialId));
+                    WebEncoders.Base64UrlEncode(credential.CredentialId),
+                    request.ClientId,
+                    credential.AaGuid,
+                    ReadUserVerified(() => AuthenticatorData.Parse(request.AssertionResponse.Response.AuthenticatorData)));
 
                 return new IB2BPasskeyService.AuthenticationVerifyResult
                 {
@@ -1160,6 +1170,37 @@ namespace IdentityProvider.Services
         #endregion
 
         #region Helper Methods
+
+        /// <summary>
+        /// お客様ログイン用（B2C）の Client を拒否する（EcAuth#602）。1 サイトに管理者用とお客様用の
+        /// 2 つの Client があり（EcAuth#603）、管理画面の設定に取り違えて入力されうる。
+        /// 受け付けると管理者のパスキーが B2C の Client に登録され、トークン交換で初めて失敗する。
+        /// </summary>
+        private static void EnsureNotCustomerClient(Client client)
+        {
+            if (client.SubjectType == SubjectType.B2C)
+            {
+                throw new InvalidOperationException(
+                    "お客様ログイン用の Client ID では管理者のパスキーを利用できません。管理者ログイン用の Client ID を設定してください。");
+            }
+        }
+
+        /// <summary>
+        /// UV（本人確認）フラグをログ用に読む。userVerification を required に変えられるかを、本番の
+        /// 実績で判断するために使う（EcAuthDocs#194）。検証は済んでいて、登録では保存も終わっているので、
+        /// 読めなくても例外にせず null を返す（呼び出し元の catch に入ると、成功した操作が失敗として返る）。
+        /// </summary>
+        private static bool? ReadUserVerified(Func<AuthenticatorData> parse)
+        {
+            try
+            {
+                return parse().UserVerified;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
 
         private static AuthenticatorTransport[]? ParseTransports(string? transportsJson)
         {

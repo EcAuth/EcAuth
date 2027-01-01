@@ -14,6 +14,8 @@ namespace IdentityProvider.Services
         /// </summary>
         public const string AuthMethodB2BPasskey = "b2b_passkey";
         public const string AuthMethodB2CSocial = "b2c_social";
+        /// <summary>推論では得られない。認可コードの発行時に明示する。</summary>
+        public const string AuthMethodB2CPasskey = "b2c_passkey";
 
         private readonly EcAuthDbContext _context;
         private readonly ILogger<MonthlyActiveUserRecorder> _logger;

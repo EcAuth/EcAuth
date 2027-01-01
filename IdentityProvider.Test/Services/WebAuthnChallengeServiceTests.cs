@@ -207,22 +207,37 @@ namespace IdentityProvider.Test.Services
         }
 
         [Fact]
-        public async Task GenerateChallengeAsync_B2CAuthenticationWithoutSubject_ShouldThrowArgumentException()
+        public async Task GenerateChallengeAsync_B2CAuthenticationWithoutSubject_ShouldCreateChallenge()
         {
-            // Arrange
-            var request = new IWebAuthnChallengeService.ChallengeRequest
+            // B2C の認証は、誰がログインするかを認証器が決める（discoverable credential）
+            var result = await _service.GenerateChallengeAsync(new IWebAuthnChallengeService.ChallengeRequest
             {
                 Type = "authentication",
                 UserType = "b2c",
-                Subject = null, // B2C認証では必須
                 RpId = "shop.example.com",
                 ClientId = 1
-            };
+            });
 
-            // Act & Assert
-            var ex = await Assert.ThrowsAsync<ArgumentException>(() =>
-                _service.GenerateChallengeAsync(request));
-            Assert.Contains("Subject", ex.Message);
+            Assert.NotEmpty(result.SessionId);
+        }
+
+        [Theory]
+        [InlineData("registration", null, true)]
+        [InlineData("registration", "subject", false)]
+        [InlineData("authentication", null, true)]
+        public async Task GenerateChallengeAsync_B2CWithInvalidCombination_ShouldThrowArgumentException(
+            string type, string? subject, bool withContext)
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                _service.GenerateChallengeAsync(new IWebAuthnChallengeService.ChallengeRequest
+                {
+                    Type = type,
+                    UserType = "b2c",
+                    Subject = subject,
+                    RpId = "shop.example.com",
+                    ClientId = 1,
+                    RegistrationContext = withContext ? new B2CRegistrationContext("HASH", "", false) : null
+                }));
         }
 
         [Theory]

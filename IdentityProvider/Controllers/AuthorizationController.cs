@@ -109,8 +109,9 @@ namespace IdentityProvider.Controllers
                 });
             }
 
+            // リクエストのテナントに属し、Organization が削除されていない Client だけを対象にする
+            // （Client のクエリフィルター。EcAuth#270 F-1）
             var Client = await _context.Clients
-                .ExcludeDeletedOrganizations()
                 .Include(c => c.RedirectUris)
                 .Where(c => c.ClientId == client_id)
                 .FirstOrDefaultAsync();
@@ -164,7 +165,19 @@ namespace IdentityProvider.Controllers
                 });
             }
 
-            var scopes = "openid email profile";
+            var normalizer = ExternalUserNormalizers.Find(OpenIdProvider);
+            if (normalizer == null)
+            {
+                _logger.LogError("OpenID provider is misconfigured. Id: {ProviderId}, ProviderType: {ProviderType}, SubjectNamespace: {SubjectNamespace}",
+                    OpenIdProvider.Id, OpenIdProvider.ProviderType, OpenIdProvider.SubjectNamespace);
+                return BadRequest(new
+                {
+                    error = "invalid_request",
+                    error_description = "provider_name の設定が不正です。"
+                });
+            }
+
+            var scopes = normalizer.DefaultScopes;
             if (OpenIdProvider.Name == "amazon-oauth2")
             {
                 scopes = "profile postal_code profile:user_id";

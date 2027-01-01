@@ -62,7 +62,6 @@ namespace IdentityProvider.Controllers
         {
             try
             {
-                var ecAuthDbContext = _context.Clients.Include(c => c.Organization);
                 ViewData["Code"] = code;
                 ViewData["State"] = state;
                 ViewData["Scope"] = scope;
@@ -100,6 +99,41 @@ namespace IdentityProvider.Controllers
                     return BadRequest("Identity provider not found");
                 }
 
+                // 2.1. ログイン先の Client を確認する。外部 IdP と通信してユーザーを作る前に確かめる
+                // （従来は JIT プロビジョニングの後だったため、Client が無くてもユーザーが作られていた）。
+                // State は封緘されているが、Client / Organization / OpenIdProvider の組が DB 上でも
+                // 整合していることを確かめてからユーザープールを決める（EcAuthDocs#122）。
+                // コールバックの URL は全テナント共通で、リクエストのテナントはログイン先と一致しない。
+                // テナントのクエリフィルターは外し、State の値との突き合わせで境界を守る。
+                var client = await _context.Clients
+                    .IgnoreQueryFilters()
+                    .ExcludeDeletedOrganizations()
+                    .FirstOrDefaultAsync(c => c.Id == stateData.ClientId);
+
+                if (client == null)
+                {
+                    _logger.LogError("Client not found: {ClientId}", stateData.ClientId);
+                    return BadRequest("Client not found");
+                }
+
+                if (identityProvider.ClientId != client.Id || client.OrganizationId != stateData.OrganizationId)
+                {
+                    _logger.LogError(
+                        "State is inconsistent with client. ClientId: {ClientId}, ProviderClientId: {ProviderClientId}, StateOrganizationId: {StateOrganizationId}, ClientOrganizationId: {ClientOrganizationId}",
+                        client.Id, identityProvider.ClientId, stateData.OrganizationId, client.OrganizationId);
+                    return BadRequest("Client not found");
+                }
+
+                // 2.2. IdP の種類に合う normalizer を選ぶ。設定が正しくない行では外部 IdP と通信しない
+                var normalizer = ExternalUserNormalizers.Find(identityProvider);
+                if (normalizer == null)
+                {
+                    _logger.LogError(
+                        "Identity provider is misconfigured. Id: {ProviderId}, ProviderType: {ProviderType}, SubjectNamespace: {SubjectNamespace}",
+                        identityProvider.Id, identityProvider.ProviderType, identityProvider.SubjectNamespace);
+                    return BadRequest("Identity provider is misconfigured");
+                }
+
                 // 3. 外部IdPのトークンエンドポイントを呼び出してアクセストークンを取得
                 var tokenResponse = await ExchangeCodeForTokenAsync(identityProvider, code);
                 if (tokenResponse == null || string.IsNullOrEmpty(tokenResponse.AccessToken))
@@ -109,16 +143,30 @@ namespace IdentityProvider.Controllers
                 }
 
                 // 4. 外部IdPのユーザー情報を取得
-                var externalUserInfo = await GetExternalUserInfoAsync(identityProvider, tokenResponse.AccessToken);
+                var externalUserInfo = await GetExternalUserInfoAsync(identityProvider, normalizer, tokenResponse.AccessToken);
                 if (externalUserInfo == null)
                 {
                     _logger.LogError("Failed to get user info from external provider");
                     return BadRequest("Failed to get user information");
                 }
 
-                // 5. JITプロビジョニング：ユーザーを取得または作成
-                var ecAuthUser = await _userService.CreateOrUpdateFromExternalAsync(
-                    externalUserInfo, stateData.OrganizationId);
+                // 5. JITプロビジョニング：ユーザーを取得または作成（ユーザープールは Client 単位。EcAuthDocs#122）
+                EcAuthUser ecAuthUser;
+                try
+                {
+                    ecAuthUser = await _userService.ResolveFederatedUserAsync(new IUserService.FederatedLoginRequest
+                    {
+                        Client = client,
+                        Provider = identityProvider,
+                        ExternalSubject = externalUserInfo.Subject,
+                        Email = externalUserInfo.Email,
+                        EmailVerified = externalUserInfo.EmailVerified
+                    });
+                }
+                catch (UserPoolMismatchException)
+                {
+                    return BadRequest("Failed to resolve user");
+                }
 
                 // 5.1. 外部IdPトークンを保存
                 await _externalIdpTokenService.SaveTokenAsync(new IExternalIdpTokenService.SaveTokenRequest
@@ -134,16 +182,6 @@ namespace IdentityProvider.Controllers
                     ecAuthUser.Subject, identityProvider.Name);
 
                 // 6. EcAuth独自の認可コードを生成
-                var client = await _context.Clients
-                    .ExcludeDeletedOrganizations()
-                    .FirstOrDefaultAsync(c => c.Id == stateData.ClientId);
-
-                if (client == null)
-                {
-                    _logger.LogError("Client not found: {ClientId}", stateData.ClientId);
-                    return BadRequest("Client not found");
-                }
-
                 var authCodeRequest = new IAuthorizationCodeService.AuthorizationCodeRequest
                 {
                     Subject = ecAuthUser.Subject,
@@ -262,7 +300,8 @@ namespace IdentityProvider.Controllers
         /// <summary>
         /// 外部IdPからユーザー情報を取得
         /// </summary>
-        private async Task<ExternalUserInfo?> GetExternalUserInfoAsync(OpenIdProvider provider, string accessToken)
+        private async Task<ExternalUserInfo?> GetExternalUserInfoAsync(
+            OpenIdProvider provider, IExternalUserNormalizer normalizer, string accessToken)
         {
             try
             {
@@ -281,20 +320,8 @@ namespace IdentityProvider.Controllers
                 }
 
                 var userInfoContent = await response.Content.ReadAsStringAsync();
-                var userInfo = JsonSerializer.Deserialize<Dictionary<string, object>>(userInfoContent);
-
-                if (userInfo == null)
-                {
-                    _logger.LogError("Failed to parse user info response");
-                    return null;
-                }
-
-                return new ExternalUserInfo
-                {
-                    Provider = provider.Name,
-                    Subject = userInfo.ContainsKey("sub") ? userInfo["sub"].ToString() ?? "" : "",
-                    Email = userInfo.ContainsKey("email") ? userInfo["email"].ToString() ?? "" : ""
-                };
+                using var userInfo = JsonDocument.Parse(userInfoContent);
+                return normalizer.Normalize(userInfo.RootElement);
             }
             catch (Exception ex)
             {

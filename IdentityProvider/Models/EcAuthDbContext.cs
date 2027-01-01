@@ -22,12 +22,14 @@ namespace IdentityProvider.Models
         public DbSet<OpenIdProviderScope> OpenIdProviderScopes { get; set; }
         public DbSet<EcAuthUser> EcAuthUsers { get; set; }
         public DbSet<ExternalIdpMapping> ExternalIdpMappings { get; set; }
+        public DbSet<EcAuthUserIdentity> EcAuthUserIdentities { get; set; }
         public DbSet<AuthorizationCode> AuthorizationCodes { get; set; }
         public DbSet<AccessToken> AccessTokens { get; set; }
         public DbSet<ExternalIdpToken> ExternalIdpTokens { get; set; }
         public DbSet<B2BUser> B2BUsers { get; set; }
         public DbSet<B2BUserIdentity> B2BUserIdentities { get; set; }
         public DbSet<B2BPasskeyCredential> B2BPasskeyCredentials { get; set; }
+        public DbSet<B2CPasskeyCredential> B2CPasskeyCredentials { get; set; }
         public DbSet<WebAuthnChallenge> WebAuthnChallenges { get; set; }
         public DbSet<AccountOrganization> AccountOrganizations { get; set; }
         public DbSet<MagicLoginToken> MagicLoginTokens { get; set; }
@@ -78,6 +80,17 @@ namespace IdentityProvider.Models
                 .HasFilter("[parent_organization_id] IS NOT NULL AND [deleted_at] IS NULL")
                 .HasDatabaseName("IX_organization_parent_organization_id_active");
 
+            // Client テナントフィルター（EcAuth#270 F-1）。
+            // テナントをまたいで引く経路（/v1/auth/callback、/v1/b2b/*、platform API、Seeder、運用 CLI）は
+            // IgnoreQueryFilters() を付け、削除済み Organization は ExcludeDeletedOrganizations() で除外する。
+            modelBuilder.Entity<Client>()
+                .HasQueryFilter(c => c.Organization != null && c.Organization.TenantName == _tenantService.TenantName && c.Organization.DeletedAt == null);
+
+            // OpenIdProvider テナントフィルター（Client 経由。EcAuth#270 F-4）。
+            // provider 名は Client 間で衝突しうるため、検索では ClientId（または Id）でも必ず絞ること。
+            modelBuilder.Entity<OpenIdProvider>()
+                .HasQueryFilter(p => p.Client != null && p.Client.Organization != null && p.Client.Organization.TenantName == _tenantService.TenantName && p.Client.Organization.DeletedAt == null);
+
             // EcAuthUserにも同じグローバルクエリフィルターを適用
             modelBuilder.Entity<EcAuthUser>()
                 .HasQueryFilter(u => u.Organization != null && u.Organization.TenantName == _tenantService.TenantName && u.Organization.DeletedAt == null);
@@ -85,6 +98,10 @@ namespace IdentityProvider.Models
             // ExternalIdpMappingにもグローバルクエリフィルターを適用
             modelBuilder.Entity<ExternalIdpMapping>()
                 .HasQueryFilter(m => m.EcAuthUser != null && m.EcAuthUser.Organization != null && m.EcAuthUser.Organization.TenantName == _tenantService.TenantName && m.EcAuthUser.Organization.DeletedAt == null);
+
+            // EcAuthUserIdentity テナントフィルター（EcAuthUser 経由。EcAuthDocs#122）
+            modelBuilder.Entity<EcAuthUserIdentity>()
+                .HasQueryFilter(i => i.EcAuthUser != null && i.EcAuthUser.Organization != null && i.EcAuthUser.Organization.TenantName == _tenantService.TenantName && i.EcAuthUser.Organization.DeletedAt == null);
 
             // AuthorizationCodeにもグローバルクエリフィルターを適用
             // 注: 旧外部キー削除後はClient経由でテナントフィルターを適用
@@ -119,6 +136,13 @@ namespace IdentityProvider.Models
                 .OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<EcAuthUser>()
+                .HasMany(u => u.Identities)
+                .WithOne(i => i.EcAuthUser)
+                .HasForeignKey(i => i.EcAuthSubject)
+                .HasPrincipalKey(u => u.Subject)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<EcAuthUser>()
                 .HasMany<ExternalIdpToken>()
                 .WithOne(eit => eit.EcAuthUser)
                 .HasForeignKey(eit => eit.EcAuthSubject)
@@ -140,9 +164,20 @@ namespace IdentityProvider.Models
                 .OnDelete(DeleteBehavior.Restrict);
 
             // インデックスの設定
+            // email_hash は統合の手がかりであって識別子ではないため一意にしない（EcAuthDocs#122）。
+            // 旧 UNIQUE (organization_id, email_hash) は、メールアドレスを返さない IdP の 2 人目や、
+            // 同じメールアドレスで別 IdP から入った顧客を例外にしていた。統合の候補を
+            // ユーザープール（Client）内で引くための通常の索引にする。
             modelBuilder.Entity<EcAuthUser>()
-                .HasIndex(u => new { u.OrganizationId, u.EmailHash })
+                .HasIndex(u => new { u.ClientId, u.EmailHash });
+
+            modelBuilder.Entity<EcAuthUserIdentity>()
+                .HasIndex(i => new { i.IssuerKey, i.ExternalId })
                 .IsUnique();
+
+            // Client 解約時に該当 identity を一括で引くための索引（B2B と同じ）。
+            modelBuilder.Entity<EcAuthUserIdentity>()
+                .HasIndex(i => i.ClientId);
 
             modelBuilder.Entity<EcAuthUser>()
                 .HasIndex(u => u.Subject)
@@ -181,6 +216,10 @@ namespace IdentityProvider.Models
             // B2BPasskeyCredential テナントフィルター（B2BUser経由）
             modelBuilder.Entity<B2BPasskeyCredential>()
                 .HasQueryFilter(c => c.B2BUser != null && c.B2BUser.Organization != null && c.B2BUser.Organization.TenantName == _tenantService.TenantName && c.B2BUser.Organization.DeletedAt == null);
+
+            // B2CPasskeyCredential テナントフィルター（EcAuthUser経由）
+            modelBuilder.Entity<B2CPasskeyCredential>()
+                .HasQueryFilter(c => c.EcAuthUser != null && c.EcAuthUser.Organization != null && c.EcAuthUser.Organization.TenantName == _tenantService.TenantName && c.EcAuthUser.Organization.DeletedAt == null);
 
             // B2BUserIdentity テナントフィルター（B2BUser経由）
             modelBuilder.Entity<B2BUserIdentity>()
@@ -244,6 +283,24 @@ namespace IdentityProvider.Models
             // 移行期間中は nullable で、リリース 4 で NOT NULL 化する。削除挙動は Client を参照する
             // 他エンティティ（AuthorizationCode / AccessToken / WebAuthnChallenge）と揃えて Restrict。
             modelBuilder.Entity<B2BPasskeyCredential>()
+                .HasOne(c => c.Client)
+                .WithMany()
+                .HasForeignKey(c => c.ClientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // B2CPasskeyCredential 関連の設定（EcAuth#602）。退会でユーザーを消すとパスキーも消える。
+            modelBuilder.Entity<B2CPasskeyCredential>()
+                .HasOne(c => c.EcAuthUser)
+                .WithMany()
+                .HasForeignKey(c => c.EcAuthSubject)
+                .HasPrincipalKey(u => u.Subject)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<B2CPasskeyCredential>()
+                .HasIndex(c => c.CredentialId)
+                .IsUnique();
+
+            modelBuilder.Entity<B2CPasskeyCredential>()
                 .HasOne(c => c.Client)
                 .WithMany()
                 .HasForeignKey(c => c.ClientId)

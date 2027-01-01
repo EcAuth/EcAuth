@@ -147,8 +147,8 @@ namespace IdentityProvider.Controllers
                 Client? client;
                 using (TimingScope.Begin("client_lookup"))
                 {
+                    // テナントと論理削除は Client のクエリフィルターで絞る（EcAuth#270 F-1）
                     client = await _context.Clients
-                        .ExcludeDeletedOrganizations()
                         .FirstOrDefaultAsync(c => c.ClientId == client_id);
                 }
 
@@ -359,7 +359,8 @@ namespace IdentityProvider.Controllers
                         Client = client,
                         RequestedScopes = scopes,
                         SubjectType = SubjectType.B2B,
-                        GrantType = GrantType.AuthorizationCode
+                        GrantType = GrantType.AuthorizationCode,
+                        AuthMethod = authorizationCode.AuthMethod
                     };
 
                     _logger.LogInformation("Token request created for B2B user: {Subject}, client: {ClientId}, scopes: {Scopes}",
@@ -389,7 +390,8 @@ namespace IdentityProvider.Controllers
                         Client = client,
                         RequestedScopes = scopes,
                         SubjectType = SubjectType.B2C,
-                        GrantType = GrantType.AuthorizationCode
+                        GrantType = GrantType.AuthorizationCode,
+                        AuthMethod = authorizationCode.AuthMethod
                     };
 
                     _logger.LogInformation("Token request created for user: {Subject}, client: {ClientId}, scopes: {Scopes}",

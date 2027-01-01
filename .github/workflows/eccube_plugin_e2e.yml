@@ -67,8 +67,21 @@ on:
 
 jobs:
   eccube-plugin-e2e:
-    name: EC-CUBE 4系 / 2系 プラグイン結合 E2E
+    name: EC-CUBE 4系 / 2系 プラグイン結合 E2E (${{ matrix.db }})
     runs-on: ubuntu-latest
+
+    # EC-CUBE 側の DB を PostgreSQL と MySQL の両方で回す（EcAuth 本体の DB は SQL Server のまま）。
+    # プラグインには DB ごとに分かれるコードがあり（会員の同期で行をロックするときの待ち時間の設定、
+    # 列・索引・表の作成）、会員の登録・変更・退会まで通すこの E2E でないと MySQL 側を通らない。
+    # EcAuth は compose の中で起動するので、2 つを並行して走らせても互いに影響しない。
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [pgsql, mysql]
+
+    env:
+      # eccube-e2e.sh が読む。mysql なら compose.e2e-eccube.mysql.yaml を重ねる
+      E2E_ECCUBE_DB: ${{ matrix.db }}
 
     # identityprovider イメージのビルド内で GitHub Packages から restore するため
     # packages: read が要る。プラグイン 2 つの checkout は public なので contents: read で足りる。
@@ -202,14 +215,47 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # PostgreSQL のまま動いていたら、mysql の行は何も確かめていないことになる。
+      # EC-CUBE 本体の表が MySQL 側にできていることを、4 系・2 系それぞれで確かめる。
+      - name: Verify EC-CUBE is running on MySQL
+        if: ${{ matrix.db == 'mysql' }}
+        run: |
+          count_tables() {
+            local service="$1" user="$2" table="$3"
+            ./E2ETests/scripts/eccube-e2e.sh exec -e MYSQL_PWD=password "$service" \
+              mysql -u"$user" eccube_db -N -e \
+              "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'eccube_db' AND table_name = '${table}'"
+          }
+          count4=$(count_tables eccube4-db eccube dtb_base_info)
+          count2=$(count_tables eccube2-db eccube_db_user dtb_baseinfo)
+          echo "MySQL にある本体の表: 4系=${count4} 2系=${count2}（どちらも 1 が正しい）"
+          if [ "$count4" != "1" ] || [ "$count2" != "1" ]; then
+            echo "::error::EC-CUBE 本体の表が MySQL にありません" >&2
+            exit 1
+          fi
+
       - name: Run EC-CUBE plugin E2E
         run: ./E2ETests/scripts/eccube-e2e.sh test tests/specs/eccube_plugin_signup_login.spec.ts --reporter=list
+        env:
+          # 導入ガイド（ec-auth.io/guide/）に載せる、お客様側の画面を途中で撮る（helpers/guide-shots.ts）。
+          # 画面は DB によらず同じなので、片方でだけ撮る（同じ名前の artifact は二重に上げられない）。
+          GUIDE_SHOTS: ${{ matrix.db == 'pgsql' && '1' || '' }}
+
+      # お客様用の設定欄がない版のプラグインでは撮らないので、無くても失敗にしない。
+      - name: Upload guide screenshots
+        if: ${{ !cancelled() && matrix.db == 'pgsql' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: guide-screenshots
+          path: E2ETests/guide-screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Collect logs on failure
         if: failure()
         run: |
           mkdir -p e2e-logs
-          for svc in identityprovider caddy ec-cube4 ec-cube2; do
+          for svc in identityprovider caddy ec-cube4 ec-cube2 eccube4-db eccube2-db; do
             ./E2ETests/scripts/eccube-e2e.sh logs --tail 300 "$svc" > "e2e-logs/${svc}.log" 2>&1 || true
           done
 
@@ -217,7 +263,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: eccube-plugin-e2e
+          name: eccube-plugin-e2e-${{ matrix.db }}
           path: |
             E2ETests/test-results/
             e2e-logs/

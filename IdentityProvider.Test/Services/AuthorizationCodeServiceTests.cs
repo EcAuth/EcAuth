@@ -68,6 +68,7 @@ namespace IdentityProvider.Test.Services
                 ClientId = 1,
                 RedirectUri = "https://example.com/callback",
                 Scope = "openid profile",
+                AuthMethod = "b2c_passkey",
                 ExpirationMinutes = 10
             };
 
@@ -82,6 +83,7 @@ namespace IdentityProvider.Test.Services
             Assert.Equal(request.ClientId, result.ClientId);
             Assert.Equal(request.RedirectUri, result.RedirectUri);
             Assert.Equal(request.Scope, result.Scope);
+            Assert.Equal("b2c_passkey", result.AuthMethod);
             Assert.False(result.IsUsed);
             Assert.True(result.ExpiresAt > DateTimeOffset.UtcNow);
         }

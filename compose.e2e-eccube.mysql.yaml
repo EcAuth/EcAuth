@@ -1,0 +1,68 @@
+# EC-CUBE プラグイン結合 E2E を MySQL で動かすための上書き。
+#
+#   E2E_ECCUBE_DB=mysql ./E2ETests/scripts/eccube-e2e.sh up
+#
+# compose.e2e-eccube.yaml（EC-CUBE の DB は PostgreSQL）に重ねる。EcAuth 本体の DB（SQL Server）は変わらない。
+#
+# サービス名（eccube4-db / eccube2-db）を変えずに中身を MySQL に差し替える。こうしておくと、
+# EC-CUBE 側の depends_on と、ログ回収などサービス名で指定している箇所がそのまま使える。
+# environment と volumes は、何もしないと元の定義と合成されて PostgreSQL 用の値が残るので、
+# !override で置き換える。
+#
+# 2 系を MySQL で起動するには、プラグイン側の docker-entrypoint.sh が DB_TYPE=mysql に対応している
+# 必要がある（ec-cube2-ecauth の docker-compose.mysql.yml と同じ変更で入った）。
+
+volumes:
+  eccube4-mysql:
+    driver: local
+  eccube2-mysql:
+    driver: local
+
+services:
+  # --- EC-CUBE 4 系 ----------------------------------------------------------
+  ec-cube4:
+    environment:
+      DATABASE_URL: "mysql://eccube:password@eccube4-db:3306/eccube_db"
+      DATABASE_SERVER_VERSION: "8.0"
+      DATABASE_CHARSET: utf8mb4
+
+  eccube4-db:
+    image: mysql:8.4
+    environment: !override
+      TZ: Asia/Tokyo
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: eccube_db
+      MYSQL_USER: eccube
+      MYSQL_PASSWORD: password
+    volumes: !override
+      - eccube4-mysql:/var/lib/mysql
+    healthcheck:
+      # 初期化中の一時サーバーは TCP を受けない。127.0.0.1 を指定して、本起動してから healthy にする
+      test: mysqladmin ping -h 127.0.0.1 -ueccube -ppassword
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # --- EC-CUBE 2 系 ----------------------------------------------------------
+  ec-cube2:
+    environment:
+      DB_TYPE: mysql
+      DB_PORT: 3306
+
+  eccube2-db:
+    image: mysql:8.4
+    command: mysqld --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --default-time-zone=+09:00
+    environment: !override
+      TZ: Asia/Tokyo
+      # 2 系の eccube_install.sh は root で DB を作り直す。root のパスワードは DB_PASSWORD と同じ値を使う
+      MYSQL_ROOT_PASSWORD: password
+      MYSQL_DATABASE: eccube_db
+      MYSQL_USER: eccube_db_user
+      MYSQL_PASSWORD: password
+    volumes: !override
+      - eccube2-mysql:/var/lib/mysql
+    healthcheck:
+      test: mysqladmin ping -h 127.0.0.1 -ueccube_db_user -ppassword
+      interval: 3s
+      timeout: 3s
+      retries: 40

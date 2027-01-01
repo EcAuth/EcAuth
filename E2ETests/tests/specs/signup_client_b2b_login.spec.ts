@@ -1,7 +1,12 @@
 import { test, expect, APIRequestContext, BrowserContext, Page, request } from '@playwright/test';
 import { randomUUID } from 'crypto';
 import { signupAndGetAccountToken, fetchSignupClient } from '../helpers/accounts';
-import { registerB2BPasskey, authenticateB2BPasskey } from '../helpers/b2b-passkey';
+import {
+  registerB2BPasskey,
+  authenticateB2BPasskey,
+  runCreateCeremony,
+  runGetCeremony,
+} from '../helpers/b2b-passkey';
 import { createMailbox, Mailbox } from '../helpers/mailbox';
 import { generatePkcePair } from '../helpers/pkce';
 
@@ -315,5 +320,249 @@ test.describe.serial('申込で作られた Client での B2B パスキーログ
     const redirectUrl = new URL(result.redirect_url);
     expect(`${redirectUrl.origin}${redirectUrl.pathname}`).toBe(updatedRedirectUri);
     expect(redirectUrl.searchParams.get('code')).toBeTruthy();
+  });
+
+  /**
+   * 同じ申込で作られるお客様ログイン用（B2C）の Client で、顧客のパスキーの登録とログインを通す（EcAuth#602）。
+   * 管理画面とフロントは RP ID が同じなので、管理者のパスキーが混ざらないことも合わせて確かめる。
+   */
+  test.describe('お客様ログイン用の Client', () => {
+    let customer: { clientId: string; clientSecret: string; redirectUri: string; rpId: string };
+    let customerContext: BrowserContext;
+    let customerPage: Page;
+    let customerSubject: string;
+    let customerAccessToken: string;
+    const customerId = `e2e-${runSuffix}`;
+
+    const post = async (path: string, data: Record<string, unknown>) => {
+      const response = await apiTenant.post(`${tenantApiBaseUrl}/v1/b2c/${path}`, { data });
+      const text = await response.text();
+      return { status: response.status(), body: text ? JSON.parse(text) : {} };
+    };
+    const openShop = async (browserContext: BrowserContext) => {
+      await browserContext.route(`https://${siteHost}/**`, (route) =>
+        route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>shop stub</body></html>' })
+      );
+      const page = await browserContext.newPage();
+      await page.goto(`https://${siteHost}/`);
+      return page;
+    };
+    const registerOptions = async (id: string, email = `customer-${id}@example.test`) => {
+      const options = await post('passkey/register/options', {
+        client_id: customer.clientId,
+        client_secret: customer.clientSecret,
+        rp_id: customer.rpId,
+        customer_id: id,
+        email,
+        email_verified: true,
+        display_name: 'E2E Customer',
+      });
+      expect(options.status, JSON.stringify(options.body)).toBe(200);
+      return options.body;
+    };
+    const registerVerify = (sessionId: string, response: unknown) =>
+      post('passkey/register/verify', {
+        client_id: customer.clientId,
+        client_secret: customer.clientSecret,
+        session_id: sessionId,
+        device_name: 'E2E Phone',
+        response,
+      });
+    // 会員を指定して呼ぶ API（一覧・削除・メールアドレス変更・退会）
+    const asMember = (path: string, id: string, extra: Record<string, unknown> = {}) =>
+      post(path, { client_id: customer.clientId, client_secret: customer.clientSecret, customer_id: id, ...extra });
+    const userinfoStatus = async () =>
+      (
+        await apiTenant.get(`${tenantApiBaseUrl}/v1/userinfo`, {
+          headers: { Authorization: `Bearer ${customerAccessToken}` },
+        })
+      ).status();
+    const login = async (page: Page, codeChallenge: string) => {
+      const options = await post('passkey/authenticate/options', { client_id: customer.clientId, rp_id: customer.rpId });
+      expect(options.status, JSON.stringify(options.body)).toBe(200);
+      expect(options.body.options.allowCredentials ?? []).toEqual([]);
+      const verifyRequest = {
+        client_id: customer.clientId,
+        session_id: options.body.session_id,
+        redirect_uri: customer.redirectUri,
+        state: 'customer-state',
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+        response: await runGetCeremony(page, options.body.options),
+      };
+      return { verifyRequest, result: await post('passkey/authenticate/verify', verifyRequest) };
+    };
+
+    test.beforeAll(async ({ browser }) => {
+      // 管理者とは別の端末（認証器）として扱う
+      customerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+      await customerContext.credentials.install();
+      customerPage = await openShop(customerContext);
+    });
+
+    test.afterAll(async () => {
+      await customerContext?.close();
+    });
+
+    test('顧客がパスキーを登録できる', async () => {
+      const client = await fetchSignupClient(apiAccounts, accountsApiBaseUrl, accessToken, expectedOrgCode, 'b2c');
+      customer = {
+        clientId: client.clientId,
+        clientSecret: client.clientSecret,
+        redirectUri: client.redirectUris[0],
+        rpId: client.allowedRpIds[0],
+      };
+
+      const { session_id, options } = await registerOptions(customerId);
+      const verified = await registerVerify(session_id, await runCreateCeremony(customerPage, options));
+
+      expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+      customerSubject = verified.body.subject;
+      expect(Buffer.from(options.user.id, 'base64url').toString()).toBe(customerSubject);
+    });
+
+    test('登録したパスキーでログインでき、同じ応答は 2 回使えない', async () => {
+      const pkce = generatePkcePair();
+      const { verifyRequest, result } = await login(customerPage, pkce.codeChallenge);
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      const redirectUrl = new URL(result.body.redirect_url);
+      expect(redirectUrl.searchParams.get('state')).toBe('customer-state');
+
+      expect((await post('passkey/authenticate/verify', verifyRequest)).status).toBe(400);
+
+      const token = await apiTenant.post(`${tenantApiBaseUrl}/v1/token`, {
+        form: {
+          client_id: customer.clientId,
+          client_secret: customer.clientSecret,
+          code: redirectUrl.searchParams.get('code')!,
+          redirect_uri: customer.redirectUri,
+          grant_type: 'authorization_code',
+          scope: 'openid',
+          code_verifier: pkce.codeVerifier,
+        },
+      });
+      expect(token.status(), await token.text()).toBe(200);
+      const { id_token: idToken, access_token } = await token.json();
+      customerAccessToken = access_token;
+      expect(JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString()).sub).toBe(customerSubject);
+    });
+
+    test('同じ会員の登録が同時に来ても、保存されるのは 1 つだけ', async ({ browser }) => {
+      const id = `${customerId}-race`;
+      const attempts: Array<{ sessionId: string; response: unknown }> = [];
+      for (let i = 0; i < 2; i++) {
+        const deviceContext = await browser.newContext({ ignoreHTTPSErrors: true });
+        try {
+          await deviceContext.credentials.install();
+          const { session_id, options } = await registerOptions(id);
+          attempts.push({
+            sessionId: session_id,
+            response: await runCreateCeremony(await openShop(deviceContext), options),
+          });
+        } finally {
+          await deviceContext.close();
+        }
+      }
+
+      const results = await Promise.all(attempts.map((a) => registerVerify(a.sessionId, a.response)));
+
+      expect(results.map((r) => r.status).sort(), JSON.stringify(results.map((r) => r.body))).toEqual([200, 409]);
+    });
+
+    test('管理者のパスキーではログインできず、未登録としても扱わない', async () => {
+      // unknown_credential を返すと、プラグインが端末の候補から管理者のパスキーを消しうる
+      const { result } = await login(sitePage, generatePkcePair().codeChallenge);
+      expect(result.status).toBe(400);
+      expect(result.body.error).toBe('b2b_credential');
+      expect(result.body.error_description).toContain('お客様のログインには利用できません');
+    });
+
+    test('Client ID の取り違えと大きすぎる本文を拒否する', async () => {
+      const adminOnB2C = await post('passkey/authenticate/options', { client_id: clientId, rp_id: customer.rpId });
+      expect(adminOnB2C.status).toBe(400);
+
+      const customerOnB2B = await apiTenant.post(`${tenantApiBaseUrl}/v1/b2b/passkey/authenticate/options`, {
+        data: { client_id: customer.clientId, rp_id: customer.rpId },
+      });
+      expect(customerOnB2B.status()).toBe(400);
+
+      const tooLarge = await apiTenant.post(`${tenantApiBaseUrl}/v1/b2c/passkey/authenticate/options`, {
+        data: { client_id: customer.clientId, rp_id: 'a'.repeat(70 * 1024) },
+      });
+      // EcAuth は本文を最後まで読まずに 413 を返す。本番では手前の Azure の受付部分が、本文を送り切る前に
+      // 502 を返すことがある（EcAuth の記録は 413）。直接つなぐローカルでは 413 だけを認める
+      expect(remote ? [413, 502] : [413]).toContain(tooLarge.status());
+    });
+
+    test('会員のパスキーを一覧し、その会員のものだけを削除できる', async () => {
+      const list = await asMember('passkey/list', customerId);
+      expect(list.status, JSON.stringify(list.body)).toBe(200);
+      expect(list.body.subject).toBe(customerSubject);
+      expect(list.body.passkeys).toHaveLength(1);
+      expect(list.body.passkeys[0].device_name).toBe('E2E Phone');
+      expect(list.body.passkeys[0].last_used_at).toBeTruthy();
+
+      const raceId = `${customerId}-race`;
+      const target = (await asMember('passkey/list', raceId)).body.passkeys[0].credential_id as string;
+      expect((await asMember('passkey/delete', customerId, { credential_id: target })).status).toBe(404);
+      expect((await asMember('passkey/delete', raceId, { credential_id: target })).status).toBe(200);
+      expect((await asMember('passkey/list', raceId)).body.passkeys).toHaveLength(0);
+    });
+
+    test('メールアドレスを変えても、同じ会員としてログインできる', async () => {
+      const changed = await asMember('users/email', customerId, { email: `changed-${customerId}@example.test` });
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+      const { result } = await login(customerPage, generatePkcePair().codeChallenge);
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+    });
+
+    test('退会すると、発行済みのトークンもパスキーも使えなくなる', async () => {
+      expect(await userinfoStatus()).toBe(200);
+
+      const deleted = await asMember('users/delete', customerId);
+      expect(deleted.status, JSON.stringify(deleted.body)).toBe(200);
+
+      expect(await userinfoStatus()).toBe(401);
+      const { result } = await login(customerPage, generatePkcePair().codeChallenge);
+      expect(result.status).toBe(400);
+      expect(result.body.error).toBe('unknown_credential');
+
+      // プラグインは失敗時に再送するので、何度呼んでも成功する
+      expect((await asMember('users/delete', customerId)).status).toBe(200);
+      await asMember('users/delete', `${customerId}-race`);
+    });
+
+    test('同じ人の新旧の会員が同時に退会しても、データが残らない', async ({ browser }) => {
+      // 確認済みメールアドレスが同じなので、2 つの会員番号が 1 人のユーザーに付く
+      const ids = [`${customerId}-old`, `${customerId}-new`];
+      const email = `rejoin-${customerId}@example.test`;
+      const contexts: BrowserContext[] = [];
+      try {
+        const pages: Page[] = [];
+        const subjects: string[] = [];
+        for (const id of ids) {
+          const deviceContext = await browser.newContext({ ignoreHTTPSErrors: true });
+          contexts.push(deviceContext);
+          await deviceContext.credentials.install();
+          const page = await openShop(deviceContext);
+          pages.push(page);
+          const { session_id, options } = await registerOptions(id, email);
+          const verified = await registerVerify(session_id, await runCreateCeremony(page, options));
+          expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+          subjects.push(verified.body.subject);
+        }
+        expect(subjects[1]).toBe(subjects[0]);
+
+        const deleted = await Promise.all(ids.map((id) => asMember('users/delete', id)));
+        expect(deleted.map((d) => d.status), JSON.stringify(deleted.map((d) => d.body))).toEqual([200, 200]);
+
+        for (const page of pages) {
+          const { result } = await login(page, generatePkcePair().codeChallenge);
+          expect(result.body.error).toBe('unknown_credential');
+        }
+      } finally {
+        await Promise.all(contexts.map((c) => c.close()));
+      }
+    });
   });
 });

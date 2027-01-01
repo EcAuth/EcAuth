@@ -161,7 +161,7 @@ namespace IdentityProvider.Test.Data
 
             var confirmed = await service.ConfirmAsync(token);
 
-            Assert.Equal(2, protectCalls.Value);
+            Assert.Equal(3, protectCalls.Value); // 失敗 1 回 + 再試行での管理画面用・フロント用
             Assert.NotNull(confirmed.Request.ConfirmedAt);
             // 再試行前に ChangeTracker を空にしたうえで申込行を Attach し直しているため、更新が DB に届く。
             var stored = await Context.SignupRequests.AsNoTracking().SingleAsync();
@@ -187,7 +187,7 @@ namespace IdentityProvider.Test.Data
             });
 
             var created = Assert.IsType<CreatedResult>(result);
-            Assert.Equal(2, protectCalls.Value);
+            Assert.Equal(3, protectCalls.Value); // 失敗 1 回 + 再試行での管理画面用・フロント用
             var organizations = await Context.Organizations.IgnoreQueryFilters()
                 .Where(o => o.Code == "shop-example-jp").ToListAsync();
             Assert.Single(organizations);
@@ -216,7 +216,7 @@ namespace IdentityProvider.Test.Data
             });
 
             Assert.IsType<CreatedResult>(result);
-            Assert.Equal(2, protectCalls.Value);
+            Assert.Equal(3, protectCalls.Value); // 失敗 1 回 + 再試行での管理画面用・フロント用
             Assert.Single(await Context.Organizations.IgnoreQueryFilters()
                 .Where(o => o.Code == "shop-example-jp").ToListAsync());
         }
@@ -357,6 +357,30 @@ namespace IdentityProvider.Test.Data
             Assert.Equal("https://wp.example.jp/ecauth/callback.php", clients[0].RedirectUris.Single().Uri);
             Assert.Equal(clients[0].ClientId,
                 (string)created.Value!.GetType().GetProperty("client_id")!.GetValue(created.Value)!);
+        }
+
+        [Fact]
+        public async Task AccountController_AddCustomerClient_ReturnsCreated_WhenCommitSucceedsButConnectionDrops()
+        {
+            var interceptor = UseCommitFailingContext();
+            await SeedAccountsOrgWithConsoleClientAsync();
+            await SeedAccountAsync();
+            await SeedOwnedOrganizationAsync(1, "shop1", isSandbox: false);
+            var controller = CreateController(new PlaintextSecretProtector(), out _, useRealAccountService: true);
+            SetBearer(controller);
+            await controller.AddClient(1, new AccountController.AddClientDto { SiteUrl = "https://shop1.example.jp" });
+            var sourceId = await Context.Clients.IgnoreQueryFilters()
+                .Where(c => c.OrganizationId == 1).Select(c => c.Id).SingleAsync();
+            interceptor.Arm();
+
+            var result = await controller.AddCustomerClient(sourceId);
+
+            // 前回の試行の成果を返す。409（登録済み）にも、2 件目の作成にもならない。
+            Assert.Equal(1, interceptor.FailedCommits);
+            var created = Assert.IsType<CreatedResult>(result);
+            var customer = Assert.Single(await Context.Clients.IgnoreQueryFilters()
+                .Where(c => c.OrganizationId == 1 && c.SubjectType == SubjectType.B2C).ToListAsync());
+            Assert.Equal(customer.Id, (int)created.Value!.GetType().GetProperty("id")!.GetValue(created.Value)!);
         }
 
         /// <summary>

@@ -7,6 +7,8 @@ import {
   eccube2Admin,
   installBrowserDiagnostics,
 } from '../helpers/eccube-admin';
+import { EcCubeCustomer, eccube2Customer, eccube4Customer, setUpPasskeyFromPrompt } from '../helpers/eccube-customer';
+import { guideShot } from '../helpers/guide-shots';
 
 /**
  * EC-CUBE のプラグインを実際に動かして、申込から管理画面ログインまでを 1 本で通す。
@@ -25,6 +27,10 @@ import {
  *   4. パスキーを登録
  *   5. ログアウト
  *   6. パスキーでログインし、管理画面ホームに到達する
+ *   7. お客様用の client_id / client_secret を保存し、会員がマイページで登録したパスキーで
+ *      店舗にログインする（お客様用の設定欄を持つ版のプラグインだけ）
+ *   8. お客様がパスワードを決めずに会員登録し、メールアドレスを変え、退会する。
+ *      変更と退会が EcAuth に届いたことを、店舗での動作の違いで確かめる
  *
  * 実行には compose.e2e-eccube.yaml で起動した EC-CUBE が必要。ホスト名は
  * E2ETests/scripts/eccube-e2e.sh up が採番して環境変数で渡す。未設定なら skip する。
@@ -34,13 +40,16 @@ interface Variant {
   label: string;
   /** 申込フォームの ec_cube_version。登録される redirect_uri の分岐に効く */
   ecCubeVersion: '2' | '4';
-  /** 店舗のホスト（= WebAuthn の rp_id）。compose の Caddy が 443 で受ける */
+  /** 店舗のホスト（= WebAuthn の rp_id）。compose の Caddy が受ける */
   shopHost: string | undefined;
   /** プラグインが ecauth_base_url として解決するはずのホスト */
   tenantHost: string | undefined;
   /** プラグインが redirect_uri として送るパス */
   callbackPath: string;
   admin: EcCubeAdmin;
+  customer: EcCubeCustomer;
+  /** 導入ガイド用の画像（guideShot）で開く、お客様側の画面のパス */
+  customerPaths: { login: string; passkey: string };
 }
 
 const VARIANTS: Variant[] = [
@@ -52,6 +61,8 @@ const VARIANTS: Variant[] = [
     // EcAuthCallbackController の @Route("/ecauth/callback")
     callbackPath: '/ecauth/callback',
     admin: eccube4Admin,
+    customer: eccube4Customer,
+    customerPaths: { login: '/mypage/login', passkey: '/mypage/ecauth/passkey' },
   },
   {
     label: 'EC-CUBE 2系',
@@ -61,6 +72,8 @@ const VARIANTS: Variant[] = [
     // LC_Page_EcAuthLogin2_PasskeyApi の HTTPS_URL . 'ecauth/callback.php'
     callbackPath: '/ecauth/callback.php',
     admin: eccube2Admin,
+    customer: eccube2Customer,
+    customerPaths: { login: '/mypage/login.php', passkey: '/mypage/ecauth_passkey.php' },
   },
 ];
 
@@ -92,7 +105,7 @@ for (const variant of VARIANTS) {
     // 落ちないようにプレースホルダを置く（この値が実際に使われることは無い）。
     const shopHost = variant.shopHost || 'unconfigured.invalid';
     const tenantHost = variant.tenantHost || 'unconfigured.ec-auth.io';
-    // Caddy が 443 で終端するのでポートは付かない。本番と同じ形の URL になる。
+    // 本番と同じ形のポート無しの URL。実際の接続先は playwright.config.ts が Caddy の公開ポートに向ける。
     const shopBaseUrl = `https://${shopHost}`;
     // Organization code はサイトホストから導出される（SignupService.DeriveOrganizationCode）。
     const expectedOrgCode = shopHost.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -214,6 +227,128 @@ for (const variant of VARIANTS) {
       // 一致を意味する。ズレていれば authenticate/verify が 400 を返し、
       // コールバックにも管理画面ホームにも到達しない（EcAuth#481 の再現条件）。
       await variant.admin.passkeyLogin(page, shopBaseUrl);
+    });
+
+    const customer = variant.customer;
+
+    test('会員がパスキーを登録し、パスキーで店舗にログインする', async ({ browser }) => {
+      test.setTimeout(300000);
+      test.skip(
+        !(await customer.isSupported(page, shopBaseUrl)),
+        'このプラグインの版にはお客様用の設定欄がないためスキップ'
+      );
+
+      const client = await fetchSignupClient(apiAccounts, baseUrl, accessToken, expectedOrgCode, 'b2c');
+      expect(client.redirectUris).toContain(`${shopBaseUrl}${variant.callbackPath}`);
+      expect(client.allowedRpIds).toContain(shopHost);
+
+      const customerEmail = `customer-${expectedOrgCode}@e2e.ec-auth.io`;
+      const customerPassword = 'E2ePassword12345';
+      await customer.saveClientCredentials(page, shopBaseUrl, client.clientId, client.clientSecret);
+      await customer.createCustomer(page, shopBaseUrl, customerEmail, customerPassword);
+
+      // 管理者のパスキーと rp_id が同じなので、認証器を分ける。分けないと、店舗のログインで
+      // 管理者のパスキーが選ばれることがある。
+      const customerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+      try {
+        await customerContext.credentials.install();
+        await installBrowserDiagnostics(customerContext);
+        const customerPage = await customerContext.newPage();
+        customerPage.on('console', (msg) => console.log(`[customer:${msg.type()}] ${msg.text()}`));
+        customerPage.on('pageerror', (err) => console.log(`[customer pageerror] ${err.message}`));
+
+        // 導入ガイド用の画像（GUIDE_SHOTS=1 のときだけ撮る）
+        const shot = `eccube${variant.ecCubeVersion}-customer`;
+        await guideShot(customerPage, `${shot}-login`, { url: `${shopBaseUrl}${variant.customerPaths.login}` });
+
+        await customer.login(customerPage, shopBaseUrl, customerEmail, customerPassword);
+        await guideShot(customerPage, `${shot}-passkey-empty`, {
+          url: `${shopBaseUrl}${variant.customerPaths.passkey}`,
+        });
+        await customer.registerPasskey(customerPage, shopBaseUrl, customerPassword);
+        await guideShot(customerPage, `${shot}-passkey-registered`);
+        await customer.logout(customerPage, shopBaseUrl);
+        await customer.passkeyLogin(customerPage, shopBaseUrl);
+        await customer.reauthenticate(customerPage, shopBaseUrl);
+        await customer.deletePasskey(customerPage, shopBaseUrl);
+      } finally {
+        await customerContext.close();
+      }
+
+      // パスワードでログインした直後の案内からも設定できる。上の会員は案内を通り過ぎて
+      // マイページから登録したので、別の会員で確かめる。
+      const promptEmail = `prompt-${expectedOrgCode}@e2e.ec-auth.io`;
+      await customer.createCustomer(page, shopBaseUrl, promptEmail, customerPassword);
+      const promptContext = await browser.newContext({ ignoreHTTPSErrors: true });
+      try {
+        await promptContext.credentials.install();
+        await installBrowserDiagnostics(promptContext);
+        const promptPage = await promptContext.newPage();
+        promptPage.on('console', (msg) => console.log(`[prompt:${msg.type()}] ${msg.text()}`));
+        promptPage.on('pageerror', (err) => console.log(`[prompt pageerror] ${err.message}`));
+
+        await customer.login(promptPage, shopBaseUrl, promptEmail, customerPassword);
+        await guideShot(promptPage, `eccube${variant.ecCubeVersion}-customer-setup-prompt`, {
+          selector: '#ecauth-passkey-setup',
+        });
+        if (await setUpPasskeyFromPrompt(promptPage)) {
+          await customer.logout(promptPage, shopBaseUrl);
+          await customer.passkeyLogin(promptPage, shopBaseUrl);
+        }
+      } finally {
+        await promptContext.close();
+      }
+    });
+
+    test('パスワードを決めずに会員登録し、メールアドレスの変更と退会が EcAuth に伝わる', async ({ browser }) => {
+      test.setTimeout(240000);
+      test.skip(
+        !(await customer.isSupported(page, shopBaseUrl)),
+        'このプラグインの版にはお客様用の設定欄がないためスキップ'
+      );
+
+      const oldEmail = `signup-${expectedOrgCode}@e2e.ec-auth.io`;
+      const newEmail = `changed-${expectedOrgCode}@e2e.ec-auth.io`;
+      const contexts: BrowserContext[] = [];
+      const openCustomerPage = async (label: string): Promise<Page> => {
+        const customerContext = await browser.newContext({ ignoreHTTPSErrors: true });
+        contexts.push(customerContext);
+        await customerContext.credentials.install();
+        await installBrowserDiagnostics(customerContext);
+        const customerPage = await customerContext.newPage();
+        customerPage.on('console', (msg) => console.log(`[${label}:${msg.type()}] ${msg.text()}`));
+        customerPage.on('pageerror', (err) => console.log(`[${label} pageerror] ${err.message}`));
+        return customerPage;
+      };
+
+      try {
+        await customer.enableSignupConfirmation(page, shopBaseUrl);
+
+        const first = await openCustomerPage('first');
+        await customer.signUpWithPasskey(first, shopBaseUrl, mailbox, oldEmail);
+        await customer.passkeyLogin(first, shopBaseUrl);
+        await customer.changeEmail(first, shopBaseUrl, newEmail);
+        await customer.logout(first, shopBaseUrl);
+        // メールアドレスを変えても、同じパスキーで入れる
+        await customer.passkeyLogin(first, shopBaseUrl);
+
+        // EcAuth は、確認済みのメールアドレスが同じ会員を 1 人のユーザーにまとめる。変更が
+        // 届いていなければ、空いたアドレスで登録した別の会員が前の会員のユーザーに
+        // まとめられ、プラグインがパスキーの作成を断る。
+        await mailbox.cleanup(oldEmail);
+        const second = await openCustomerPage('second');
+        await customer.signUpWithPasskey(second, shopBaseUrl, mailbox, oldEmail);
+
+        await customer.withdraw(first, shopBaseUrl);
+        await customer.expectPasskeyRemoved(first, shopBaseUrl);
+        // 退会していない会員のパスキーは残る
+        await customer.passkeyLogin(second, shopBaseUrl);
+      } finally {
+        await Promise.allSettled([
+          mailbox.cleanup(oldEmail),
+          ...contexts.map((customerContext) => customerContext.close()),
+        ]);
+      }
     });
   });
 }

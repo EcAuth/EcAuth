@@ -151,7 +151,7 @@ namespace IdentityProvider.Test.Controllers
         // ---- 正常系: JIT プロビジョニングと認可コード発行 ----
 
         [Fact]
-        public async Task Callback_NewUser_CreatesUserAndMappingInStateOrganization()
+        public async Task Callback_NewUser_CreatesUserIdentityAndMappingInClientPool()
         {
             _idp.Userinfo("ext-sub-1", "user@example.com");
 
@@ -160,7 +160,13 @@ namespace IdentityProvider.Test.Controllers
             GetCode(result);
             var user = Assert.Single(await _context.EcAuthUsers.ToListAsync());
             Assert.Equal(OrganizationId, user.OrganizationId);
+            Assert.Equal("client-a", user.ClientId);
             Assert.Equal(EmailHashUtil.HashEmail("user@example.com"), user.EmailHash);
+            var identity = Assert.Single(await _context.EcAuthUserIdentities.IgnoreQueryFilters().ToListAsync());
+            Assert.Equal(user.Subject, identity.EcAuthSubject);
+            Assert.Equal($"idp:client-a:row:{ProviderId}", identity.IssuerKey);
+            Assert.Equal(ExternalIdHasher.HashCaseSensitive("ext-sub-1"), identity.ExternalId);
+            // expand 期間の二重書き
             var mapping = Assert.Single(await _context.ExternalIdpMappings.ToListAsync());
             Assert.Equal(user.Subject, mapping.EcAuthSubject);
             Assert.Equal(ProviderName, mapping.ExternalProvider);
@@ -273,9 +279,9 @@ namespace IdentityProvider.Test.Controllers
 
             await Callback(providerId: OtherProviderId, clientId: OtherClientDbId, organizationId: OtherOrganizationId);
 
-            // InMemory はユニーク制約を検査しない。SQL Server では (external_provider, external_subject) の
-            // ユニーク制約に当たる（UserServiceRelationalTests で固定）。ここではユーザー解決が
-            // Organization で分かれていることだけを確認する。
+            // identity の issuer_key は OpenIdProvider の行で区切るので、provider 名と sub が同じでも
+            // 別 Organization（別 Client）なら別ユーザーになる。旧構造の一意制約に当たらないことは
+            // UserServiceRelationalTests（SQLite）で確認している。
             var users = await _context.EcAuthUsers.OrderBy(u => u.OrganizationId).ToListAsync();
             Assert.Equal(2, users.Count);
             Assert.Equal(new[] { OrganizationId, OtherOrganizationId }, users.Select(u => u.OrganizationId));
@@ -340,38 +346,131 @@ namespace IdentityProvider.Test.Controllers
         }
 
         [Fact]
-        public async Task Callback_WhenUserinfoHasNoSubject_ReturnsServerError()
+        public async Task Callback_WhenUserinfoHasNoSubject_ReturnsBadRequest()
         {
             _idp.UserinfoResponse(HttpStatusCode.OK, "{\"email\":\"user@example.com\"}");
 
             var result = await Callback();
 
-            // sub が無いと UserService が ArgumentException を投げ、500 になる
-            Assert.Equal(500, Assert.IsType<ObjectResult>(result).StatusCode);
+            Assert.IsType<BadRequestObjectResult>(result);
             Assert.Empty(await _context.EcAuthUsers.ToListAsync());
         }
 
         [Fact]
-        public async Task Callback_WithUnknownClient_ReturnsBadRequestAfterProvisioningUser()
+        public async Task Callback_WithUnknownClient_ReturnsBadRequestBeforeContactingIdp()
         {
             _idp.Userinfo("ext-sub-1", "user@example.com");
 
             var result = await Callback(clientId: 999);
 
             Assert.IsType<BadRequestObjectResult>(result);
-            // 現状は Client の確認より先に JIT プロビジョニングが走るため、ユーザーは作成済みになる
-            Assert.Single(await _context.EcAuthUsers.ToListAsync());
+            // Client の確認は外部 IdP との通信と JIT プロビジョニングより前（EcAuthDocs#122）
+            Assert.Empty(_idp.TokenRequestBodies);
+            Assert.Empty(await _context.EcAuthUsers.ToListAsync());
             Assert.Empty(await _context.AuthorizationCodes.ToListAsync());
         }
 
         [Fact]
-        public async Task Callback_WithClientOfDeletedOrganization_IssuesCodeThatCannotBeLookedUp()
+        public async Task Callback_WithProviderOfAnotherClient_ReturnsBadRequestBeforeContactingIdp()
         {
-            // 今の挙動の固定。Client 検索が IgnoreQueryFilters() なしで ExcludeDeletedOrganizations() を
-            // 使っているため、Organization のクエリフィルターでナビゲーションが null になり素通りする
-            // （ClientQueryExtensionsRelationalTests で SQLite でも同じことを確認）。発行された認可コードは
-            // AuthorizationCode のクエリフィルターで見えなくなるため、/v1/token の交換では引けない。
-            // EcAuthDocs#164 段 4（F-1）で直すときに、コードを発行しない形へ期待値を反転させる。
+            // 封緘された State の組（Client と OpenIdProvider）が DB 上で整合しないならユーザープールを決めない
+            _idp.Userinfo("ext-sub-1", "user@example.com");
+
+            var result = await Callback(providerId: OtherProviderId);
+
+            Assert.IsType<BadRequestObjectResult>(result);
+            Assert.Empty(_idp.TokenRequestBodies);
+            Assert.Empty(await _context.EcAuthUsers.ToListAsync());
+        }
+
+        [Fact]
+        public async Task Callback_WithOrganizationMismatchingClient_ReturnsBadRequest()
+        {
+            _idp.Userinfo("ext-sub-1", "user@example.com");
+
+            var result = await Callback(organizationId: OtherOrganizationId);
+
+            Assert.IsType<BadRequestObjectResult>(result);
+            Assert.Empty(await _context.EcAuthUsers.ToListAsync());
+        }
+
+        [Theory]
+        [InlineData("true", true)]
+        [InlineData("\"true\"", true)]
+        [InlineData("false", false)]
+        [InlineData("\"yes\"", false)]
+        [InlineData(null, false)]
+        public async Task Callback_ReadsEmailVerifiedClaim(string? emailVerifiedJson, bool expectedVerified)
+        {
+            var extra = emailVerifiedJson == null ? "" : $",\"email_verified\":{emailVerifiedJson}";
+            _idp.UserinfoResponse(HttpStatusCode.OK, $"{{\"sub\":\"ext-sub-1\",\"email\":\"user@example.com\"{extra}}}");
+
+            await Callback();
+
+            var user = await _context.EcAuthUsers.SingleAsync();
+            Assert.Equal(expectedVerified, user.EmailVerifiedAt != null);
+        }
+
+        // ---- IdP の種類（EcAuth#62） ----
+
+        private async Task ConfigureProvider(string? type, string? subjectNamespace)
+        {
+            var provider = await _context.OpenIdProviders.SingleAsync(p => p.Id == ProviderId);
+            provider.ProviderType = type;
+            provider.SubjectNamespace = subjectNamespace;
+            await _context.SaveChangesAsync();
+        }
+
+        [Theory]
+        [InlineData("google", "google", false)]
+        [InlineData("yahoojp", "yahoojp:dev-1", true)]
+        [InlineData(null, null, true)]
+        public async Task Callback_UsesNormalizerOfProviderType(string? type, string? subjectNamespace, bool expectedVerified)
+        {
+            // gmail.com 以外で hd の無いメールアドレスは、Google のときだけ未確認になる
+            await ConfigureProvider(type, subjectNamespace);
+            _idp.UserinfoResponse(HttpStatusCode.OK, "{\"sub\":\"ext-sub-1\",\"email\":\"user@example.com\",\"email_verified\":\"true\"}");
+
+            GetCode(await Callback());
+
+            var user = await _context.EcAuthUsers.SingleAsync();
+            Assert.Equal(expectedVerified, user.VerifiedEmailHash != null);
+            var identity = await _context.EcAuthUserIdentities.SingleAsync();
+            Assert.Equal($"idp:client-a:{subjectNamespace ?? $"row:{ProviderId}"}", identity.IssuerKey);
+        }
+
+        [Fact]
+        public async Task Callback_WithLine_CreatesUserWithoutEmail()
+        {
+            await ConfigureProvider("line", "line:123");
+            _idp.UserinfoResponse(HttpStatusCode.OK, "{\"sub\":\"U1\",\"name\":\"n\"}");
+
+            GetCode(await Callback());
+
+            var user = await _context.EcAuthUsers.SingleAsync();
+            Assert.Equal(string.Empty, user.EmailHash);
+            Assert.Null(user.VerifiedEmailHash);
+        }
+
+        [Theory]
+        [InlineData("unknown", null)]
+        [InlineData("google", null)]
+        [InlineData("line", "line:")]
+        public async Task Callback_WithMisconfiguredProvider_ReturnsBadRequestBeforeContactingIdp(string type, string? subjectNamespace)
+        {
+            await ConfigureProvider(type, subjectNamespace);
+            _idp.Userinfo("ext-sub-1", "user@example.com");
+
+            var result = await Callback();
+
+            Assert.IsType<BadRequestObjectResult>(result);
+            Assert.Empty(_idp.TokenRequestBodies);
+            Assert.Empty(await _context.EcAuthUsers.ToListAsync());
+        }
+
+        [Fact]
+        public async Task Callback_WithClientOfDeletedOrganization_ReturnsBadRequestWithoutCreatingUser()
+        {
             _idp.Userinfo("ext-sub-1", "user@example.com");
             var org = await _context.Organizations.SingleAsync(o => o.Id == OrganizationId);
             // state は封緘済み（削除前に /v1/authorization を通過した）として扱う
@@ -381,11 +480,28 @@ namespace IdentityProvider.Test.Controllers
 
             var result = await CreateController().Index("idp-code", state, "openid");
 
-            var code = GetCode(result);
-            Assert.Single(await _context.AuthorizationCodes.IgnoreQueryFilters().ToListAsync());
-            var authorizationCodeService = new TestableAuthorizationCodeService(
-                _context, new Mock<ILogger<AuthorizationCodeService>>().Object);
-            Assert.Null(await authorizationCodeService.GetAuthorizationCodeAsync(code));
+            Assert.IsType<BadRequestObjectResult>(result);
+            Assert.Empty(_idp.TokenRequestBodies);
+            Assert.Empty(await _context.EcAuthUsers.IgnoreQueryFilters().ToListAsync());
+            Assert.Empty(await _context.AuthorizationCodes.IgnoreQueryFilters().ToListAsync());
+        }
+
+        [Fact]
+        public async Task Callback_WithClientOfAnotherTenant_IssuesCode()
+        {
+            // コールバックの URL は全テナント共通なので、リクエストのテナント（test-tenant）が
+            // ログイン先の Client のテナントと違っても発行できること（EcAuth#270 F-1 の例外）
+            _idp.Userinfo("ext-sub-1", "user@example.com");
+            var org = await _context.Organizations.SingleAsync(o => o.Id == OrganizationId);
+            org.TenantName = "shop-tenant";
+            await _context.SaveChangesAsync();
+            _context.ChangeTracker.Clear();
+
+            var result = await Callback();
+
+            GetCode(result);
+            var code = await _context.AuthorizationCodes.IgnoreQueryFilters().SingleAsync();
+            Assert.Equal(ClientDbId, code.ClientId);
         }
 
         public void Dispose()

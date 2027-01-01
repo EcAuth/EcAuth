@@ -93,6 +93,14 @@ builder.Services.AddScoped<IWebAuthnChallengeService, WebAuthnChallengeService>(
 builder.Services.AddScoped<IB2BUserService, B2BUserService>();
 builder.Services.AddScoped<IB2BPasskeyService, B2BPasskeyService>();
 
+// B2C パスキー（EcAuth#602）関連サービス
+builder.Services.AddScoped<IB2CPasskeyService, B2CPasskeyService>();
+builder.Services.AddScoped<IB2CMemberService, B2CMemberService>();
+builder.Services.Configure<B2CRateLimitOptions>(
+    builder.Configuration.GetSection(B2CRateLimitOptions.SectionName));
+builder.Services.AddSingleton<B2CRateLimiter>();
+builder.Services.AddScoped<IdentityProvider.Filters.B2CRateLimitFilter>();
+
 // Account 申込フロー（Phase D-1）関連サービス
 builder.Services.AddScoped<ISignupService, SignupService>();
 // サイト（Organization）払い出し。申込フローとマイページのサイト追加が共用する。
@@ -124,6 +132,7 @@ builder.Services.AddScoped<IMagicLinkService, MagicLinkService>();
 builder.Services.AddScoped<IPasskeyRegistrationTokenService, PasskeyRegistrationTokenService>();
 // 期限切れトークン（マジックリンク / パスキー登録トークン）の日次クリーンアップ（既定の保持期間 7 日）
 builder.Services.AddHostedService<MagicLinkCleanupService>();
+builder.Services.AddHostedService<WebAuthnChallengeCleanupService>();
 
 // 課金（EcAuthDocs#119）。フラグは既定 false なので、配線しなければ課金 API / Webhook は 404 のまま。
 // Stripe の API キー等は StripeGateway がテナント別設定（Stripe:SecretKey:{tenant}）から読む。

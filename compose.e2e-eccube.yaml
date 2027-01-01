@@ -57,7 +57,10 @@ services:
       E2E_ECCUBE4_TENANT_HOST: ${E2E_ECCUBE4_TENANT_HOST:?E2E_ECCUBE4_TENANT_HOST が未設定です}
       E2E_ECCUBE2_TENANT_HOST: ${E2E_ECCUBE2_TENANT_HOST:?E2E_ECCUBE2_TENANT_HOST が未設定です}
     ports:
-      - "443:443"
+      # ホスト側では 443 を使わない。CI の runner で 443 が使用中のことがあり、Caddy が起動できない
+      # （address already in use）。ブラウザと curl は接続先だけをこのポートに差し替えるので、
+      # URL は https://{ホスト名} のまま（playwright.config.ts / eccube-e2e.sh）。
+      - "127.0.0.1:${E2E_HTTPS_PORT:-14443}:443"
     volumes:
       - ./docker/e2e/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -94,8 +97,12 @@ services:
         condition: service_started
       eccube4-db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     environment:
       APP_ENV: dev
+      # 会員登録の確認メールを読むため、EcAuth と同じ mailpit に送る（本体の既定は送信しない）。
+      MAILER_DSN: smtp://mailpit:1025
       DATABASE_URL: "postgresql://eccube:password@eccube4-db:5432/eccube_db"
       DATABASE_SERVER_VERSION: 15
       # オーナーズストアのリリース申請で発行される検証キー（X-ECCUBE-KEY）。
@@ -138,6 +145,8 @@ services:
         condition: service_started
       eccube2-db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     environment:
       TZ: Asia/Tokyo
       PHP_LOG_ERRORS: "On"
@@ -160,6 +169,10 @@ services:
       ADMIN_ALLOW_HOSTS: 'a:0:{}'
       AUTH_MAGIC: ~
       PASSWORD_HASH_ALGOS: sha256
+      # 会員登録の確認メールを読むため、EcAuth と同じ mailpit に送る（本体の既定は 127.0.0.1:1025）。
+      MAIL_BACKEND: smtp
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
       # 接続情報は E2E の中で管理画面から設定する（申込で払い出された値を使う）。
       # install-plugin.php が ECAUTH_BASE_URL を見て初期値を書き込むため、
       # 空のままにして「無設定から始まる」状態を再現する。

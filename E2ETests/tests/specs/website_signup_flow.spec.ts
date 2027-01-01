@@ -203,6 +203,14 @@ test.describe.serial('ecauth-website フロント × EcAuth 実バックエン�
     await expect(page.locator('#login-view')).toBeHidden();
   });
 
+  /** 申込で作られたサイトのカードのうち、管理者ログイン用の Client の欄。 */
+  function adminClient(): Locator {
+    return page
+      .locator('.client-item')
+      .filter({ hasText: expectedOrgCode })
+      .locator('.ci-client[data-purpose="admin"]');
+  }
+
   test('マイページが実 API からサイト一覧を取得して表示する', async () => {
     test.setTimeout(30000);
 
@@ -210,8 +218,16 @@ test.describe.serial('ecauth-website フロント × EcAuth 実バックエン�
     // マイページは 1 カード = 1 サイト（Organization）で描画し、その配下に Client を出す。
     // カードのクラス名は Client 単位だった頃から .client-item のまま
     // （単位が変わっていないため据え置き。ecauth-website#29）。
-    const item = page.locator('.client-item').filter({ hasText: expectedOrgCode });
-    await expect(item).toHaveCount(1, { timeout: 15000 });
+    const card = page.locator('.client-item').filter({ hasText: expectedOrgCode });
+    await expect(card).toHaveCount(1, { timeout: 15000 });
+
+    // 申込で作られる Client は管理者ログイン用とお客様ログイン用の 2 件（EcAuth#603）。
+    // client_id が画面の用途と食い違っていないことまで見る（取り違えるとログインできない）。
+    await expect(card.locator('.ci-client')).toHaveCount(2);
+    await expect(card.locator('.ci-client[data-purpose="customer"] code').first()).toContainText('-front-');
+    const item = adminClient();
+    await expect(item).toHaveCount(1);
+    await expect(item.locator('code').first()).not.toContainText('-front-');
 
     const idRow = item.locator('.secret-row').filter({ hasText: 'Client ID' });
     await expect(idRow.locator('code')).not.toBeEmpty();
@@ -224,7 +240,7 @@ test.describe.serial('ecauth-website フロント × EcAuth 実バックエン�
   test('client_secret を reveal し、再生成すると値が変わる', async () => {
     test.setTimeout(30000);
 
-    const item = page.locator('.client-item').filter({ hasText: expectedOrgCode });
+    const item = adminClient();
     const secretRow = item.locator('.secret-row').filter({ hasText: 'Client Secret' });
 
     await secretRow.getByRole('button', { name: '表示' }).click();
@@ -248,9 +264,7 @@ test.describe.serial('ecauth-website フロント × EcAuth 実バックエン�
    * マイページの Client 設定セクション（ecauth-website の mypage.js が data-section で出す）。
    */
   function settingsSection(key: 'redirect_uris' | 'allowed_rp_ids') {
-    return page
-      .locator('.client-item')
-      .filter({ hasText: expectedOrgCode })
+    return adminClient()
       .locator(`.ci-settings[data-section="${key}"]`);
   }
 
@@ -403,12 +417,12 @@ test.describe.serial('ecauth-website フロント × EcAuth 実バックエン�
   /*
    * 既存サイトへの Client 追加（EcAuthDocs#121 項目 3、ecauth-website#43）。
    * カード内の「Client を追加」フォームから実 API（POST /v1/account/organizations/{id}/clients）で
-   * Client を足し、同じカードに 2 件並ぶこと、初期値が実 API に残ることを見る。
+   * Client を足し、同じカードに並ぶこと、初期値が実 API に残ることを見る。
    *
-   * 上の各テストは「1 サイト 1 Client」を前提に .secret-row / .ci-settings をサイト単位で
-   * 引いている（2 件になると strict mode で落ちる）ため、このテストは最後に置く。
+   * 上の各テストは「管理者ログイン用の Client はサイトに 1 件」を前提にしている
+   * （2 件になると strict mode で落ちる）ため、このテストは最後に置く。
    */
-  test('マイページの「Client を追加」から実 API で Client を足し、同じカードに 2 件並ぶ', async () => {
+  test('マイページの「Client を追加」から実 API で Client を足し、同じカードに並ぶ', async () => {
     test.setTimeout(45000);
 
     await page.goto(`${websiteBase}/mypage/`);
@@ -416,7 +430,8 @@ test.describe.serial('ecauth-website フロント × EcAuth 実バックエン�
 
     const item = page.locator('.client-item').filter({ hasText: expectedOrgCode });
     await expect(item).toHaveCount(1, { timeout: 15000 });
-    await expect(item.locator('.ci-client')).toHaveCount(1);
+    await expect(item.locator('.ci-client')).toHaveCount(2);
+    // お客様ログイン用は件数に数えない。
     await expect(page.locator('#site-usage')).toHaveText('1 / 10 件');
 
     await item.getByRole('button', { name: /Client を追加/ }).click();
@@ -430,10 +445,10 @@ test.describe.serial('ecauth-website フロント × EcAuth 実バックエン�
     await expect(page.locator('#list-status')).toHaveClass(/ok/, { timeout: 15000 });
     await expect(page.locator('#list-status')).toContainText('Client を追加しました');
 
-    // サイト（カード）は増えず、Client が 2 件になる。本番の残枠は Client 単位で数える。
+    // サイト（カード）は増えず、管理者ログイン用が 2 件になる。本番の残枠はその件数で数える。
     const reloaded = page.locator('.client-item').filter({ hasText: expectedOrgCode });
     await expect(reloaded).toHaveCount(1);
-    await expect(reloaded.locator('.ci-client')).toHaveCount(2);
+    await expect(reloaded.locator('.ci-client[data-purpose="admin"]')).toHaveCount(2);
     await expect(page.locator('#site-usage')).toHaveText('2 / 10 件');
 
     // 追加した Client は表示順ではなく表示名で選ぶ。GET /v1/account/organizations の clients[] は
@@ -451,6 +466,13 @@ test.describe.serial('ecauth-website フロント × EcAuth 実バックエン�
     const redirectUris = added.locator('.ci-settings[data-section="redirect_uris"]');
     await redirectUris.locator('summary').click();
     expect(await inputValuesOf(redirectUris)).toEqual([`https://${secondClientHost}/blog/ecauth/callback`]);
+
+    // 追加した Client には、お客様ログイン用を 1 クリックで足せる（既存の契約者と同じ導線）。
+    await reloaded.locator('.ci-slot').getByRole('button', { name: /お客様ログイン用を追加/ }).click();
+    await expect(page.locator('#list-status')).toContainText('お客様ログイン用', { timeout: 15000 });
+    await expect(reloaded.locator('.ci-client[data-purpose="customer"]')).toHaveCount(2);
+    await expect(reloaded.locator('.ci-slot')).toHaveCount(0);
+    await expect(page.locator('#site-usage')).toHaveText('2 / 10 件');
 
     // 他の組織（受付テナント）が持つホストは追加できない。サーバの 422 がフォームに出る。
     await reloaded.getByRole('button', { name: /Client を追加/ }).click();

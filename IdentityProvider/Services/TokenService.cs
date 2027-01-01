@@ -478,17 +478,17 @@ namespace IdentityProvider.Services
                     }
                 }
 
-                // 5. jti 失効チェック
+                // 5. jti 失効チェック。発行の記録が無いトークンも無効とする（退会で記録ごと消すため）
                 var jti = jwtToken.Claims.FirstOrDefault(c => c.Type == JwtRegisteredClaimNames.Jti)?.Value;
                 if (!string.IsNullOrEmpty(jti))
                 {
-                    var isRevoked = await _context.AccessTokens
+                    var isActive = await _context.AccessTokens
                         .IgnoreQueryFilters()
-                        .AnyAsync(at => at.Token == jti && at.IsRevoked);
+                        .AnyAsync(at => at.Token == jti && !at.IsRevoked);
 
-                    if (isRevoked)
+                    if (!isActive)
                     {
-                        _logger.LogWarning("Access token has been revoked: jti={Jti}", jti);
+                        _logger.LogWarning("Access token has been revoked or has no record: jti={Jti}", jti);
                         return new ITokenService.AccessTokenValidationResult { IsValid = false };
                     }
                 }
@@ -588,12 +588,6 @@ namespace IdentityProvider.Services
                 _logger.LogError(ex, "Failed to revoke access token");
                 return false;
             }
-        }
-
-        private async Task<string> GetClientIdStringAsync(int clientId)
-        {
-            var client = await _context.Clients.FindAsync(clientId);
-            return client?.ClientId ?? clientId.ToString();
         }
     }
 }

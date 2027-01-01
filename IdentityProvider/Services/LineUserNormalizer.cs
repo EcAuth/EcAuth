@@ -1,92 +1,24 @@
-using IdentityProvider.Models;
-using Microsoft.Extensions.Logging;
+using System.Text.Json;
 
 namespace IdentityProvider.Services
 {
-    /// <summary>
-    /// LINE Loginからのユーザー情報を正規化するクラス
-    /// </summary>
-    public class LineUserNormalizer : IExternalUserNormalizer
+    /// <summary>LINE ログイン。sub はプロバイダー単位なので、名前空間は <c>line:{プロバイダー ID}</c>。</summary>
+    public class LineUserNormalizer : OidcUserNormalizer
     {
-        private readonly ILogger<LineUserNormalizer> _logger;
+        public const string SubjectNamespacePrefix = "line:";
 
-        public string ProviderName => "line";
+        /// <summary>
+        /// LINE のメールアドレスは userinfo に無く id_token にだけ入る。id_token の検証（EcAuth#585）が
+        /// 入るまでは受け取らないので、申請とユーザーの同意が要る email スコープも要求しない。
+        /// </summary>
+        public override string DefaultScopes => "openid profile";
 
-        public LineUserNormalizer(ILogger<LineUserNormalizer> logger)
-        {
-            _logger = logger;
-        }
+        public override bool IsValidSubjectNamespace(string? subjectNamespace) =>
+            ExternalUserNormalizers.HasPrefixAndValue(subjectNamespace, SubjectNamespacePrefix);
 
-        public ExternalUserInfo Normalize(dynamic lineResponse)
-        {
-            if (lineResponse == null)
-            {
-                _logger.LogError("LINE response is null");
-                throw new InvalidOperationException("Failed to normalize LINE user information: response is null");
-            }
+        protected override string? GetEmail(JsonElement userinfo) => null;
 
-            try
-            {
-                var externalUserInfo = new ExternalUserInfo
-                {
-                    Subject = GetPropertyValue(lineResponse, "userId"),
-                    Email = null, // LINEは基本的にメールを提供しない
-                    Name = GetPropertyValue(lineResponse, "displayName"),
-                    Provider = ProviderName,
-                    Claims = ExtractClaims(lineResponse)
-                };
-
-                _logger.LogInformation("Successfully normalized LINE user. Subject: {Subject}, DisplayName: {DisplayName}",
-                    externalUserInfo.Subject, externalUserInfo.Name);
-
-                return externalUserInfo;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to normalize LINE user response");
-                throw new InvalidOperationException("Failed to normalize LINE user information", ex);
-            }
-        }
-
-        private static string GetPropertyValue(dynamic obj, string propertyName)
-        {
-            try
-            {
-                var value = obj?.GetType().GetProperty(propertyName)?.GetValue(obj);
-                return value?.ToString() ?? string.Empty;
-            }
-            catch
-            {
-                return string.Empty;
-            }
-        }
-
-        private Dictionary<string, object> ExtractClaims(dynamic lineResponse)
-        {
-            var claims = new Dictionary<string, object>();
-
-            try
-            {
-                var properties = new[]
-                {
-                    "pictureUrl", "statusMessage", "language"
-                };
-
-                foreach (var property in properties)
-                {
-                    var value = GetPropertyValue(lineResponse, property);
-                    if (!string.IsNullOrEmpty(value))
-                    {
-                        claims[property] = value;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to extract some claims from LINE response");
-            }
-
-            return claims;
-        }
+        /// <summary>LINE の公式ドキュメントに確認状態の記載が無いため、常に未確認として扱う。</summary>
+        protected override bool IsEmailVerified(JsonElement userinfo, string email) => false;
     }
 }

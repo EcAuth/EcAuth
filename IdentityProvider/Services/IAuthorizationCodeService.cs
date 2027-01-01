@@ -33,6 +33,12 @@ namespace IdentityProvider.Services
             /// CodeChallenge を指定する場合は必須。
             /// </summary>
             public string? CodeChallengeMethod { get; set; }
+
+            /// <summary>
+            /// 認証方式（<see cref="MonthlyActiveUserRecorder.AuthMethodB2CPasskey"/> など）。
+            /// 省略すると、MAU の記録時に SubjectType から推論する。
+            /// </summary>
+            public string? AuthMethod { get; set; }
         }
 
         /// <summary>

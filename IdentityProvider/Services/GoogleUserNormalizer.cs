@@ -1,92 +1,23 @@
-using IdentityProvider.Models;
-using Microsoft.Extensions.Logging;
+using System.Text.Json;
 
 namespace IdentityProvider.Services
 {
-    /// <summary>
-    /// Google OAuth2からのユーザー情報を正規化するクラス
-    /// </summary>
-    public class GoogleUserNormalizer : IExternalUserNormalizer
+    /// <summary>Google。sub は Google アカウント全体で一意なので、名前空間は <c>google</c> の 1 つだけ。</summary>
+    public class GoogleUserNormalizer : OidcUserNormalizer
     {
-        private readonly ILogger<GoogleUserNormalizer> _logger;
+        public const string SubjectNamespace = "google";
 
-        public string ProviderName => "google";
+        public override bool IsValidSubjectNamespace(string? subjectNamespace) => subjectNamespace == SubjectNamespace;
 
-        public GoogleUserNormalizer(ILogger<GoogleUserNormalizer> logger)
-        {
-            _logger = logger;
-        }
-
-        public ExternalUserInfo Normalize(dynamic googleResponse)
-        {
-            if (googleResponse == null)
-            {
-                _logger.LogError("Google response is null");
-                throw new InvalidOperationException("Failed to normalize Google user information: response is null");
-            }
-
-            try
-            {
-                var externalUserInfo = new ExternalUserInfo
-                {
-                    Subject = GetPropertyValue(googleResponse, "sub"),
-                    Email = GetPropertyValue(googleResponse, "email"),
-                    Name = GetPropertyValue(googleResponse, "name"),
-                    Provider = ProviderName,
-                    Claims = ExtractClaims(googleResponse)
-                };
-
-                _logger.LogInformation("Successfully normalized Google user. Subject: {Subject}, HasEmail: {HasEmail}",
-                    externalUserInfo.Subject, !string.IsNullOrEmpty(externalUserInfo.Email));
-
-                return externalUserInfo;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to normalize Google user response");
-                throw new InvalidOperationException("Failed to normalize Google user information", ex);
-            }
-        }
-
-        private static string GetPropertyValue(dynamic obj, string propertyName)
-        {
-            try
-            {
-                var value = obj?.GetType().GetProperty(propertyName)?.GetValue(obj);
-                return value?.ToString() ?? string.Empty;
-            }
-            catch
-            {
-                return string.Empty;
-            }
-        }
-
-        private Dictionary<string, object> ExtractClaims(dynamic googleResponse)
-        {
-            var claims = new Dictionary<string, object>();
-
-            try
-            {
-                var properties = new[]
-                {
-                    "email_verified", "family_name", "given_name", "locale", "picture"
-                };
-
-                foreach (var property in properties)
-                {
-                    var value = GetPropertyValue(googleResponse, property);
-                    if (!string.IsNullOrEmpty(value))
-                    {
-                        claims[property] = value;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to extract some claims from Google response");
-            }
-
-            return claims;
-        }
+        /// <summary>
+        /// <c>email_verified</c> に加えて、Google がそのメールアドレスの管理者であること（@gmail.com、または
+        /// Google Workspace を示す <c>hd</c> がある）を求める。それ以外は、確認後に所有者が変わっていても
+        /// true のままになりうると Google が明記しており、統合に使うと別人のアカウントに入れてしまう。
+        /// https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
+        /// </summary>
+        protected override bool IsEmailVerified(JsonElement userinfo, string email) =>
+            base.IsEmailVerified(userinfo, email)
+            && (email.EndsWith("@gmail.com", StringComparison.OrdinalIgnoreCase)
+                || !string.IsNullOrWhiteSpace(GetString(userinfo, "hd")));
     }
 }

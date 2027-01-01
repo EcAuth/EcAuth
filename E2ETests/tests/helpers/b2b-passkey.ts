@@ -169,7 +169,7 @@ export async function authenticateB2BPasskey(
 }
 
 /** ブラウザで navigator.credentials.create を実行し、サーバーに送る形へ整形して返す。 */
-async function runCreateCeremony(page: Page, options: WebAuthnOptions): Promise<CredentialPayload> {
+export async function runCreateCeremony(page: Page, options: WebAuthnOptions): Promise<CredentialPayload> {
   const outcome: CeremonyOutcome = await page.evaluate(
     async ({ options, fallbackTimeoutMs }: { options: WebAuthnOptions; fallbackTimeoutMs: number }) => {
       const encode = (buffer: ArrayBuffer): string => {
@@ -206,6 +206,7 @@ async function runCreateCeremony(page: Page, options: WebAuthnOptions): Promise<
               id: decode(c.id),
               transports: c.transports,
             })),
+            extensions: options.extensions?.credProps ? { credProps: true } : undefined,
           },
         })) as PublicKeyCredential;
         const attestation = credential.response as AuthenticatorAttestationResponse;
@@ -238,7 +239,7 @@ async function runCreateCeremony(page: Page, options: WebAuthnOptions): Promise<
 }
 
 /** ブラウザで navigator.credentials.get を実行し、サーバーに送る形へ整形して返す。 */
-async function runGetCeremony(page: Page, options: WebAuthnOptions): Promise<CredentialPayload> {
+export async function runGetCeremony(page: Page, options: WebAuthnOptions): Promise<CredentialPayload> {
   const outcome: CeremonyOutcome = await page.evaluate(
     async ({ options, fallbackTimeoutMs }: { options: WebAuthnOptions; fallbackTimeoutMs: number }) => {
       const encode = (buffer: ArrayBuffer): string => {

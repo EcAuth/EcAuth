@@ -58,6 +58,29 @@ namespace IdentityProvider.Test.Controllers
                 _configuration,
                 new PlaintextSecretProtector());
 
+        [Theory]
+        [InlineData("another-tenant", false)]
+        [InlineData("test-tenant", true)]
+        public async Task Token_ClientOfAnotherTenantOrDeletedOrganization_ReturnsInvalidClient(string tenantName, bool deleted)
+        {
+            // Client のクエリフィルター（EcAuth#270 F-1）で、client_secret の照合より前に拒否する
+            _context.Organizations.Add(new Organization
+            {
+                Id = 1,
+                Code = "test-org",
+                Name = "Test Organization",
+                TenantName = tenantName,
+                DeletedAt = deleted ? DateTimeOffset.UtcNow : null
+            });
+            _context.Clients.Add(new Client { Id = 1, ClientId = "1", ClientSecret = "test-secret", AppName = "Test App", OrganizationId = 1 });
+            await _context.SaveChangesAsync();
+
+            var result = await _controller.Token("authorization_code", "any-code", "https://example.com/callback", "1", "test-secret");
+
+            var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+            Assert.Equal("invalid_client", badRequest.Value?.GetType().GetProperty("error")?.GetValue(badRequest.Value));
+        }
+
         [Fact]
         public async Task Token_ValidAuthorizationCode_ReturnsTokens()
         {
@@ -98,6 +121,7 @@ namespace IdentityProvider.Test.Controllers
                 ClientId = 1,
                 RedirectUri = "https://example.com/callback",
                 Scope = "openid profile",
+                AuthMethod = MonthlyActiveUserRecorder.AuthMethodB2CPasskey,
                 // PKCE 必須化（PkcePolicy）により confidential client でも束縛が必要
                 CodeChallenge = PkceChallenge,
                 CodeChallengeMethod = "S256",
@@ -141,6 +165,10 @@ namespace IdentityProvider.Test.Controllers
             var updatedAuthCode = await _context.AuthorizationCodes.FirstAsync(ac => ac.Code == "test-code");
             Assert.True(updatedAuthCode.IsUsed);
             Assert.NotNull(updatedAuthCode.UsedAt);
+
+            // 認証方式が MAU の記録まで渡ること（省略すると b2c_social として計上される）
+            _mockTokenService.Verify(x => x.GenerateTokensAsync(It.Is<ITokenService.TokenRequest>(
+                r => r.AuthMethod == MonthlyActiveUserRecorder.AuthMethodB2CPasskey)), Times.Once);
         }
 
         [Fact]

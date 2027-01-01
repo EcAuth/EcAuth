@@ -82,9 +82,13 @@ async function deleteMessages(request: APIRequestContext, ids: string[]): Promis
   if (ids.length === 0) {
     return;
   }
-  await request.delete(`${MAILPIT_BASE}/api/v1/messages`, {
+  const res = await request.delete(`${MAILPIT_BASE}/api/v1/messages`, {
     data: { IDs: ids },
   });
+  // 同じ宛先に次のメールを待つ spec が、消し損ねた古いメールを読まないようにする
+  if (!res.ok()) {
+    throw new Error(`Mailpit: メールの削除に失敗しました（HTTP ${res.status()}）。`);
+  }
 }
 
 /**

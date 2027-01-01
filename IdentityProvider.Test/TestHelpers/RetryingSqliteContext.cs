@@ -62,6 +62,26 @@ namespace IdentityProvider.Test.TestHelpers
     }
 
     /// <summary>
+    /// 最初の DELETE 文の直前に 1 回だけ処理を割り込ませるインターセプター。
+    /// 「読んでから消すまでの間に、別の要求が同じ行を消した」状況を再現する。
+    /// </summary>
+    public sealed class BeforeDeleteInterceptor(Func<Task> action) : DbCommandInterceptor
+    {
+        public bool Fired { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (!Fired && command.CommandText.StartsWith("DELETE", StringComparison.Ordinal))
+            {
+                Fired = true;
+                await action();
+            }
+            return result;
+        }
+    }
+
+    /// <summary>
     /// 再試行戦略を載せた SQLite in-memory の <see cref="EcAuthDbContext"/>。
     ///
     /// <para>
@@ -102,10 +122,11 @@ namespace IdentityProvider.Test.TestHelpers
         /// 同じ DB（同じ接続）を見る別の <see cref="EcAuthDbContext"/>。別リクエストが並行して同じ行を読み書きする
         /// 状況（Webhook の並行配信など）を再現するのに使う。ChangeTracker は <see cref="Context"/> と独立。
         /// </summary>
-        public EcAuthDbContext CreateSiblingContext()
+        public EcAuthDbContext CreateSiblingContext(params IInterceptor[] interceptors)
         {
             var options = new DbContextOptionsBuilder<EcAuthDbContext>()
                 .UseSqlite(_connection, sqlite => sqlite.ExecutionStrategy(d => new RetryingTestExecutionStrategy(d)))
+                .AddInterceptors(interceptors)
                 .Options;
             var sibling = new EcAuthDbContext(options, _tenantService);
             _siblings.Add(sibling);

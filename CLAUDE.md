@@ -27,6 +27,20 @@ cd E2ETests && pnpm install && pnpm exec playwright test
 - docs/ は EcAuthDocs リポジトリを clone したものです
 - 起動時に docs/ の内容を最新の main ブランチに更新してください
 
+### NuGet パッケージの更新とロックファイル
+
+依存は間接依存まで `packages.lock.json` に固定し、CI と Docker は `dotnet restore --locked-mode` で復元する。
+取得元は `nuget.config` の `packageSourceMapping` で限定し、`EcAuth.*` は GitHub Packages だけから取る。
+
+- `csproj` のパッケージを変えたら、`dotnet restore EcAuth.sln --force-evaluate` を実行し、変わった
+  `packages.lock.json` を一緒にコミットする
+- `NU1004` で CI が失敗したら、ロックファイルの更新漏れ。Dependabot の PR では、IdentityProvider を参照する
+  IdentityProvider.Test 側が更新されないことがある（dependabot/dependabot-core#12318）。PR のブランチで上のコマンドを
+  実行して push する
+- `NU1403` は、同じ版なのに中身が違うことを示す。ロックファイルを作り直して済ませず、原因を確かめる
+- `dotnet ef migrations bundle` を手元で実行すると、ロックファイルに `net10.0/linux-x64` の節が足される。コミットしない
+- GitHub の Dependabot alerts は NuGet のロックファイルを読まない。間接依存の脆弱性は、復元時の警告（`NU1901`〜`NU1904`）で確かめる
+
 ### 環境変数の配線ルール
 
 環境変数の値は 1Password で一元管理されているが、1Password から各ランタイムへの **配線（マッピング）** は以下の4箇所に分散している。新しい環境変数を追加・変更する場合は、**必ず全箇所を確認**すること。
@@ -44,7 +58,7 @@ cd E2ETests && pnpm install && pnpm exec playwright test
 
 **配線先は「消費箇所」で判断する（4箇所すべてに一律で入れない）:**
 
-> ⚠️ レビュー bot（CodeRabbit / claude-review / github-actions）は「新規環境変数を 4 箇所すべてに追加せよ」と機械的に指摘しがちだが、**配線先はその変数がどこで消費されるかで決まる**。以下の区別に従うこと（この区別は設計判断であり、未追跡の欠落ではない）。
+> ⚠️ レビュー bot（CodeRabbit / github-actions）は「新規環境変数を 4 箇所すべてに追加せよ」と機械的に指摘しがちだが、**配線先はその変数がどこで消費されるかで決まる**。以下の区別に従うこと（この区別は設計判断であり、未追跡の欠落ではない）。
 
 - **CI ステップ（マイグレーション / デプロイ / 起動時シード）が参照する値** → CI ワークフロー（`staging.yml` / `production.yml`）にも配線する。
   - 例: `ACCOUNTS_*` / `STG_ACCOUNTS_*` / `SENDGRID_API_KEY`（`production.yml` に存在。コメント「実際のランタイム注入は Terraform app_settings。ここは CI 配線」を参照）。
@@ -293,7 +307,9 @@ cd E2ETests && pnpm exec playwright test tests/specs/signup_client_b2b_login.spe
 ### EC-CUBE プラグイン結合 E2E
 
 `eccube_plugin_signup_login.spec.ts` は EC-CUBE 4 系 / 2 系を実際に起動し、
-**申込 → プラグイン設定 → パスキー登録 → 管理画面ログイン**を通す。API だけで検証する
+**申込 → プラグイン設定 → パスキー登録 → 管理画面ログイン**を通す。お客様用の設定欄を持つ
+版のプラグインでは、会員のパスキー登録・ログイン・削除と、パスワードを決めない会員登録・
+メールアドレスの変更・退会も通す。API だけで検証する
 `signup_client_b2b_login.spec.ts` では守れない「プラグインが実際に送る値」まで突き合わせる。
 
 ```bash
@@ -304,6 +320,16 @@ cd E2ETests && pnpm exec playwright test tests/specs/signup_client_b2b_login.spe
 
 CI は `.github/workflows/eccube_plugin_e2e.yml`（`main.yml` から呼ばれる）。プラグインの ref と
 package-api 経由インストールを `workflow_dispatch` の入力で切り替えられる。
+
+EC-CUBE 側の DB は PostgreSQL が既定で、CI は MySQL でも回す（`db: [pgsql, mysql]` のマトリクス）。
+プラグインには DB ごとに分かれるコード（会員の同期で行をロックするときの待ち時間の設定、列・索引・表の作成）が
+あり、会員の登録・変更・退会まで通すこの E2E でないと MySQL 側を通らない。手元で MySQL にするには
+`E2E_ECCUBE_DB` を付けて起動する（`compose.e2e-eccube.mysql.yaml` を重ねる）。選んだ DB は
+`.e2e-eccube.env` に残るので、`test` / `logs` / `down` には付けなくてよい。
+
+```bash
+E2E_ECCUBE_DB=mysql ./E2ETests/scripts/eccube-e2e.sh up
+```
 
 #### package-api（検証キー）経由でローカル実行する
 
@@ -329,10 +355,12 @@ ECCUBE_AUTHENTICATION_KEY=$(op read 'op://EcAuth/eccube4-ecauth-plugin/eccube_au
 | 事項 | 決め |
 |---|---|
 | リバースプロキシ | Caddy 1 台で 443 に集約（`docker/e2e/Caddyfile`）。ポート付き URL だと rp_id / redirect_uri が本番と変わるため |
+| ホスト側のポート | 443 は使わず `127.0.0.1:14443` で公開する（`E2E_HTTPS_PORT` で変更可）。CI の runner で 443 が使用中のことがあるため。URL はポート無しのまま、接続先だけを Playwright の `--host-resolver-rules` と curl の `--connect-to` で差し替える |
 | 証明書 | Caddy の `local_certs`。ルート CA を EC-CUBE の信頼ストアへ注入する（`docker/e2e/eccube-entrypoint.sh`）。2 系は `CURLOPT_SSL_VERIFYPEER => true` なので検証を切らずに通す |
 | ホスト名 | `up` の時点で採番。Caddy のサイトアドレスと docker network alias の両方に同じ名前が要るため、テスト実行時には決められない |
 | discovery の宛先 | `api.ec-auth.io`（両プラグインの既定値）を network alias で Caddy に引き込む。`ECAUTH_CLIENT_RESOLVE_URL` では上書きしない — 顧客が通る既定のままの経路を検証したいため |
 | `PlatformApi:BaseDomain` | この E2E だけ `ec-auth.io` に上書きする（`compose.e2e-eccube.yaml`）。Development の既定 `localhost:8081` だと `{tenant}.localhost` が 2 セグメントになり、`TenantMiddleware` がテナントを取り出せない |
+| EC-CUBE 4 系のメール | EcAuth と同じ mailpit に送る（`MAILER_DSN`）。会員登録の確認メールのリンクを読むため。本体の既定は送信しない |
 | EC-CUBE 本体のバージョン | プラグインリポジトリの `Dockerfile` の `FROM` が決める。compose 側にノブは置かない |
 
 #### 再実行時の注意
@@ -368,7 +396,7 @@ spec は受信口を直接触らず、`tests/helpers/mailbox.ts` の `Mailbox` �
 |------|-----|
 | ベース URL | `https://e2e-mail.ec-auth.io` |
 | 宛先 | `e2e-{RUN_ID}@e2e.ec-auth.io` |
-| 読み出しトークン | `op://EcAuth/ecauth-e2e-mailbox/api_token`（`Authorization: Bearer`） |
+| 読み出しトークン | `op://EcAuth-production/ecauth-e2e-mailbox/api_token`（`Authorization: Bearer`） |
 | API | `GET` / `DELETE /messages?to=<address>` |
 | レスポンス | `{"messages":[{to, from, subject, text, html, received_at}, ...]}` |
 
@@ -820,4 +848,4 @@ EcAuth#521 の `B2BPasskeyService.SyncExternalIdIfChangedAsync` は `EnsureIdent
 `DbInitializer` は `RequiredMigration` が適用済みならシーダーを走らせるため、旧マイグレーション名の
 ままだと表が無い環境で INSERT に到達し、起動初期化が落ちる。
 
-詳細と実例は [マイグレーションのデプロイ順序 runbook](https://github.com/EcAuth/EcAuthDocs/blob/main/html/migration-deploy-runbook.html)（EcAuthDocs）を参照。
+詳細と実例は [マイグレーションのデプロイ順序 runbook](https://github.com/EcAuth/EcAuthDocs/blob/main/src/content/docs/migration-deploy-runbook.md)（EcAuthDocs）を参照。

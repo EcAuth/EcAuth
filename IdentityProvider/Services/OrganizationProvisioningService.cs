@@ -271,7 +271,9 @@ namespace IdentityProvider.Services
             // AddClientAsync 内の SaveChanges で RsaKeyPair / AccountOrganization も一緒に確定する。
             var client = await AddClientAsync(organization, site, organizationName, ecCubeVersion, ct: ct);
 
-            return new ProvisionedSite(organization, client);
+            var customerClient = await AddCustomerClientAsync(client, organization.Code, ct: ct);
+
+            return new ProvisionedSite(organization, client, customerClient);
         }
 
         /// <inheritdoc />
@@ -296,6 +298,55 @@ namespace IdentityProvider.Services
 
             return client;
         }
+
+        /// <inheritdoc />
+        public async Task<Client> AddCustomerClientAsync(
+            Client source,
+            string organizationCode,
+            string? clientId = null,
+            CancellationToken ct = default)
+        {
+            var client = new Client
+            {
+                ClientId = clientId ?? NewCustomerClientId(organizationCode),
+                ClientSecret = GenerateClientSecret(),
+                AppName = source.AppName,
+                OrganizationId = source.OrganizationId,
+                SubjectType = SubjectType.B2C,
+                AllowedRpIds = source.AllowedRpIds.ToList()
+            };
+            foreach (var redirectUri in source.RedirectUris)
+            {
+                client.RedirectUris.Add(new RedirectUri { Uri = redirectUri.Uri });
+            }
+
+            using (TimingScope.Begin("client_secret_protect"))
+            {
+                client.ClientSecret = await _secretProtector.ProtectAsync(client.ClientSecret, ct);
+            }
+            _context.Clients.Add(client);
+
+            await _context.SaveChangesAsync(ct);
+
+            return client;
+        }
+
+        /// <inheritdoc />
+        public Client? FindCustomerClient(Client source, IReadOnlyCollection<Client> organizationClients)
+        {
+            var sourceUris = source.RedirectUris.Select(r => r.Uri).ToHashSet(StringComparer.Ordinal);
+            return organizationClients
+                .Where(c => c.SubjectType == SubjectType.B2C)
+                .OrderBy(c => c.Id)
+                .FirstOrDefault(c => c.RedirectUris.Any(r => sourceUris.Contains(r.Uri)));
+        }
+
+        /// <inheritdoc />
+        public bool CanAddCustomerClient(Client source, IReadOnlyCollection<Client> organizationClients)
+            => source.SubjectType == SubjectType.B2B
+                && FindCustomerClient(source, organizationClients) == null
+                && organizationClients.Count(c => c.SubjectType == SubjectType.B2C)
+                    < organizationClients.Count(c => c.SubjectType == SubjectType.B2B);
 
         // ---- 組織コード導出・URL 処理 ----
 
@@ -486,6 +537,12 @@ namespace IdentityProvider.Services
         public string NewClientId(string organizationCode)
         {
             return $"ec-{organizationCode}-{Guid.NewGuid():N}";
+        }
+
+        /// <inheritdoc />
+        public string NewCustomerClientId(string organizationCode)
+        {
+            return $"ec-{organizationCode}-front-{Guid.NewGuid():N}";
         }
 
         /// <summary>
