@@ -326,6 +326,35 @@ namespace IdentityProvider.Test.Data
         }
 
         [Fact]
+        public async Task InitializeAsync_WhenProbeThrowsNonDbException_ShouldRetryAndExecuteSeeders()
+        {
+            // Arrange: EF Core はトークンのキャンセル後、DbException 以外の例外もそのまま投げる。
+            var wasExecuted = false;
+            var seeder = new TestSeeder("Migration1", 100, () => wasExecuted = true);
+
+            var initializer = new ThrowingDbInitializer(
+                new List<IDbSeeder> { seeder },
+                _mockLogger.Object,
+                _mockLoggerFactory.Object,
+                new HashSet<string> { "Migration1" },
+                new Exception?[] { new InvalidOperationException("simulated: connection is closed"), null });
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DbInitializer:ConnectionRetry:DelaySeconds"] = "0",
+                })
+                .Build();
+
+            // Act
+            await initializer.InitializeAsync(_context, configuration);
+
+            // Assert: 例外は伝播せず、リトライ後にシーダーが実行される
+            Assert.True(wasExecuted);
+            Assert.Equal(1, initializer.DelayCount);
+        }
+
+        [Fact]
         public async Task InitializeAsync_WhenProbeThrowsDbExceptionOnEveryAttempt_ShouldSkipSeedersAndContinue()
         {
             var wasExecuted = false;

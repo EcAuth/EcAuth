@@ -1,4 +1,3 @@
-using System.Data.Common;
 using IdentityProvider.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -130,11 +129,12 @@ public class DbInitializer
             // プローブがタイムアウト。未接続として扱いリトライへ。
             return false;
         }
-        catch (DbException ex)
+        catch (Exception ex)
         {
-            // 接続確立中の SqlException（DbException 系）も未接続として扱いリトライへ。
-            // プローブのタイムアウトによるキャンセルが SqlClient 側で
-            // OperationCanceledException ではなく SqlException として返る場合も含む。
+            // プローブ中の例外は種類を問わず未接続として扱いリトライへ。
+            // EF Core の CanConnectAsync は接続失敗を内部で false にするが、トークンが
+            // キャンセル済みなら OperationCanceledException 以外の例外もそのまま投げる。
+            // 打ち切り時に SqlClient が投げる SqlException がこの経路で届く（EcAuth#562）。
             _logger.LogWarning(
                 ex,
                 "DbInitializer: Database probe failed with {ExceptionType}: {Message}",
