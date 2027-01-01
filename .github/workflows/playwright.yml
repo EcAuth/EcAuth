@@ -265,7 +265,7 @@ jobs:
         run: dotnet tool restore
 
       - name: Install dependencies
-        run: dotnet restore ./EcAuth.sln
+        run: dotnet restore ./EcAuth.sln --locked-mode
 
       - name: Build IdentityProvider
         run: dotnet build --no-restore --configuration Release IdentityProvider

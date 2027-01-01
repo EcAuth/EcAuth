@@ -22,12 +22,12 @@ ARG BUILD_CONFIGURATION=Release
 ARG GITHUB_USERNAME
 ARG GITHUB_TOKEN
 WORKDIR /src
-COPY ["IdentityProvider/IdentityProvider.csproj", "IdentityProvider/"]
-COPY ["nuget.config", "."]
+COPY ["IdentityProvider/IdentityProvider.csproj", "IdentityProvider/packages.lock.json", "IdentityProvider/"]
+COPY ["nuget.config", "Directory.Build.props", "./"]
 RUN if [ -n "$GITHUB_USERNAME" ] && [ -n "$GITHUB_TOKEN" ]; then \
         dotnet nuget update source github --username "$GITHUB_USERNAME" --password "$GITHUB_TOKEN" --store-password-in-clear-text --configfile nuget.config; \
     fi
-RUN dotnet restore "./IdentityProvider/IdentityProvider.csproj" --configfile nuget.config
+RUN dotnet restore "./IdentityProvider/IdentityProvider.csproj" --configfile nuget.config --locked-mode
 COPY . .
 WORKDIR "/src/IdentityProvider"
 RUN dotnet build "./IdentityProvider.csproj" -c $BUILD_CONFIGURATION -o /app/build

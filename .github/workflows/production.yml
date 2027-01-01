@@ -27,6 +27,17 @@ env:
   AZURE_WEBAPP_PACKAGE_PATH: ./publish
 
 jobs:
+  # production の承認はジョブごとに求められるため、承認が要るジョブと同じ条件で、直前に Slack へ知らせる
+  notify-migrate:
+    if: contains(fromJSON('["migrate-only", "migrate-and-deploy"]'), inputs.action)
+    permissions: {}
+    uses: ./.github/workflows/notify_approval.yml
+    with:
+      job: migrate
+      action: ${{ inputs.action }}
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
   migrate:
     if: contains(fromJSON('["migrate-only", "migrate-and-deploy"]'), inputs.action)
     runs-on: ubuntu-latest
@@ -50,40 +61,40 @@ jobs:
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           # Azure SQL Database credentials
-          SQL_HOST: op://EcAuth/ecauth-prod-sql/hostname
-          SQL_DATABASE: op://EcAuth/ecauth-prod-sql/database
-          SQL_USERNAME: op://EcAuth/ecauth-prod-sql/username
-          SQL_PASSWORD: op://EcAuth/ecauth-prod-sql/password
+          SQL_HOST: op://EcAuth-production/ecauth-prod-sql/hostname
+          SQL_DATABASE: op://EcAuth-production/ecauth-prod-sql/database
+          SQL_USERNAME: op://EcAuth-production/ecauth-prod-sql/username
+          SQL_PASSWORD: op://EcAuth-production/ecauth-prod-sql/password
           # Production Organization/Client settings (for migration data)
-          PROD_ORGANIZATION_CODE: op://EcAuth/ecauth-prod-app/organization_code
-          PROD_ORGANIZATION_NAME: op://EcAuth/ecauth-prod-app/organization_name
-          PROD_ORGANIZATION_TENANT_NAME: op://EcAuth/ecauth-prod-app/organization_tenant_name
-          PROD_CLIENT_ID: op://EcAuth/ecauth-prod-app/client_id
-          PROD_CLIENT_SECRET: op://EcAuth/ecauth-prod-app/client_secret
-          PROD_APP_NAME: op://EcAuth/ecauth-prod-app/app_name
-          PROD_REDIRECT_URI: op://EcAuth/ecauth-prod-app/redirect_uri
+          PROD_ORGANIZATION_CODE: op://EcAuth-production/ecauth-prod-app/organization_code
+          PROD_ORGANIZATION_NAME: op://EcAuth-production/ecauth-prod-app/organization_name
+          PROD_ORGANIZATION_TENANT_NAME: op://EcAuth-production/ecauth-prod-app/organization_tenant_name
+          PROD_CLIENT_ID: op://EcAuth-production/ecauth-prod-app/client_id
+          PROD_CLIENT_SECRET: op://EcAuth-production/ecauth-prod-app/client_secret
+          PROD_APP_NAME: op://EcAuth-production/ecauth-prod-app/app_name
+          PROD_REDIRECT_URI: op://EcAuth-production/ecauth-prod-app/redirect_uri
           # Production MockIdP settings
-          PROD_MOCK_IDP_APP_NAME: op://EcAuth/ecauth-prod-mockidp/app_name
-          PROD_MOCK_IDP_CLIENT_ID: op://EcAuth/mockidp-production/default_client_id
-          PROD_MOCK_IDP_CLIENT_SECRET: op://EcAuth/mockidp-production/default_client_secret
-          PROD_MOCK_IDP_AUTHORIZATION_ENDPOINT: op://EcAuth/mockidp-production/authorization_endpoint
-          PROD_MOCK_IDP_TOKEN_ENDPOINT: op://EcAuth/mockidp-production/token_endpoint
-          PROD_MOCK_IDP_USERINFO_ENDPOINT: op://EcAuth/mockidp-production/userinfo_endpoint
+          PROD_MOCK_IDP_APP_NAME: op://EcAuth-production/ecauth-prod-mockidp/app_name
+          PROD_MOCK_IDP_CLIENT_ID: op://EcAuth-production/mockidp-production/default_client_id
+          PROD_MOCK_IDP_CLIENT_SECRET: op://EcAuth-production/mockidp-production/default_client_secret
+          PROD_MOCK_IDP_AUTHORIZATION_ENDPOINT: op://EcAuth-production/mockidp-production/authorization_endpoint
+          PROD_MOCK_IDP_TOKEN_ENDPOINT: op://EcAuth-production/mockidp-production/token_endpoint
+          PROD_MOCK_IDP_USERINFO_ENDPOINT: op://EcAuth-production/mockidp-production/userinfo_endpoint
           # B2B Passkey settings
-          PROD_B2B_USER_SUBJECT: op://EcAuth/ecauth-prod-app/b2b_user_subject
-          PROD_B2B_USER_EXTERNAL_ID: op://EcAuth/ecauth-prod-app/b2b_user_external_id
-          PROD_B2B_REDIRECT_URI: op://EcAuth/ecauth-prod-app/b2b_redirect_uri
-          PROD_B2B_ALLOWED_RP_IDS: op://EcAuth/ecauth-prod-app/b2b_allowed_rp_ids
+          PROD_B2B_USER_SUBJECT: op://EcAuth-production/ecauth-prod-app/b2b_user_subject
+          PROD_B2B_USER_EXTERNAL_ID: op://EcAuth-production/ecauth-prod-app/b2b_user_external_id
+          PROD_B2B_REDIRECT_URI: op://EcAuth-production/ecauth-prod-app/b2b_redirect_uri
+          PROD_B2B_ALLOWED_RP_IDS: op://EcAuth-production/ecauth-prod-app/b2b_allowed_rp_ids
           # Account management settings (accounts / stg-accounts Org)
           # 実際のランタイム注入は Terraform app_settings (Phase E)。ここは CI 配線。
-          ACCOUNTS_CLIENT_ID: op://EcAuth/ecauth-prod-app/accounts_client_id
-          ACCOUNTS_CLIENT_SECRET: op://EcAuth/ecauth-prod-app/accounts_client_secret
-          ACCOUNTS_ALLOWED_RP_IDS: op://EcAuth/ecauth-prod-app/accounts_allowed_rp_ids
-          ACCOUNTS_REDIRECT_URI: op://EcAuth/ecauth-prod-app/accounts_redirect_uri
-          STG_ACCOUNTS_CLIENT_ID: op://EcAuth/ecauth-prod-app/stg_accounts_client_id
-          STG_ACCOUNTS_CLIENT_SECRET: op://EcAuth/ecauth-prod-app/stg_accounts_client_secret
-          STG_ACCOUNTS_ALLOWED_RP_IDS: op://EcAuth/ecauth-prod-app/stg_accounts_allowed_rp_ids
-          STG_ACCOUNTS_REDIRECT_URI: op://EcAuth/ecauth-prod-app/stg_accounts_redirect_uri
+          ACCOUNTS_CLIENT_ID: op://EcAuth-production/ecauth-prod-app/accounts_client_id
+          ACCOUNTS_CLIENT_SECRET: op://EcAuth-production/ecauth-prod-app/accounts_client_secret
+          ACCOUNTS_ALLOWED_RP_IDS: op://EcAuth-production/ecauth-prod-app/accounts_allowed_rp_ids
+          ACCOUNTS_REDIRECT_URI: op://EcAuth-production/ecauth-prod-app/accounts_redirect_uri
+          STG_ACCOUNTS_CLIENT_ID: op://EcAuth-web/ecauth-stg-preview-redirect-api/stg_accounts_client_id
+          STG_ACCOUNTS_CLIENT_SECRET: op://EcAuth-production/ecauth-prod-app/stg_accounts_client_secret
+          STG_ACCOUNTS_ALLOWED_RP_IDS: op://EcAuth-production/ecauth-prod-app/stg_accounts_allowed_rp_ids
+          STG_ACCOUNTS_REDIRECT_URI: op://EcAuth-production/ecauth-prod-app/stg_accounts_redirect_uri
           # 管理コンソールを public client(PKCE) として投入するフラグ。非秘密のため
           # 1Password ではなくリテラルで配線する（AccountsOrganizationSeeder が起動時に参照）。
           #
@@ -98,7 +109,7 @@ jobs:
           ACCOUNTS_CLIENT_PUBLIC: "false"
           STG_ACCOUNTS_CLIENT_PUBLIC: "false"
           # Email delivery (signup / magic-link, Phase D)
-          SENDGRID_API_KEY: op://EcAuth/ecauth-prod-app/sendgrid_api_key
+          SENDGRID_API_KEY: op://EcAuth-production/ecauth-prod-app/sendgrid_api_key
           # Staging variables (required for idempotent script generation of staging migration)
           STAGING_ORGANIZATION_CODE: op://EcAuth/ecauth-staging-app/organization_code
           STAGING_ORGANIZATION_NAME: op://EcAuth/ecauth-staging-app/organization_name
@@ -114,7 +125,7 @@ jobs:
           STAGING_MOCK_IDP_TOKEN_ENDPOINT: op://EcAuth/mockidp-staging/token_endpoint
           STAGING_MOCK_IDP_USERINFO_ENDPOINT: op://EcAuth/mockidp-staging/userinfo_endpoint
           # Azure credentials
-          AZURE_CLIENT_ID: op://skirnir-common/ecauth-workload-identity/AZURE_CLIENT_ID
+          AZURE_CLIENT_ID: op://skirnir-common/ecauth-deploy-production/AZURE_CLIENT_ID
           AZURE_TENANT_ID: op://skirnir-common/azure-subscription/AZURE_TENANT_ID
           AZURE_SUBSCRIPTION_ID: op://skirnir-common/azure-subscription/AZURE_SUBSCRIPTION_ID
 
@@ -136,7 +147,7 @@ jobs:
         run: dotnet tool restore
 
       - name: Restore dependencies
-        run: dotnet restore IdentityProvider/IdentityProvider.csproj
+        run: dotnet restore IdentityProvider/IdentityProvider.csproj --locked-mode
 
       - name: Build
         run: dotnet build IdentityProvider/IdentityProvider.csproj --configuration Release --no-restore
@@ -225,7 +236,7 @@ jobs:
             --store-password-in-clear-text
 
       - name: Restore dependencies
-        run: dotnet restore IdentityProvider/IdentityProvider.csproj
+        run: dotnet restore IdentityProvider/IdentityProvider.csproj --locked-mode
 
       - name: Build
         # /healthz の version に git SHA を埋める（デプロイ後の verify が新ビルドの稼働を判定する）。
@@ -239,6 +250,21 @@ jobs:
         with:
           name: webapp
           path: ${{ env.AZURE_WEBAPP_PACKAGE_PATH }}
+
+  notify-deploy:
+    needs: [build, migrate]
+    if: |
+      always() &&
+      inputs.dry_run != true &&
+      needs.build.result == 'success' &&
+      (needs.migrate.result == 'success' || needs.migrate.result == 'skipped')
+    permissions: {}
+    uses: ./.github/workflows/notify_approval.yml
+    with:
+      job: deploy
+      action: ${{ inputs.action }}
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
 
   deploy:
     needs: [build, migrate]
@@ -268,10 +294,10 @@ jobs:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          AZURE_CLIENT_ID: op://skirnir-common/ecauth-workload-identity/AZURE_CLIENT_ID
+          AZURE_CLIENT_ID: op://skirnir-common/ecauth-deploy-production/AZURE_CLIENT_ID
           AZURE_TENANT_ID: op://skirnir-common/azure-subscription/AZURE_TENANT_ID
           AZURE_SUBSCRIPTION_ID: op://skirnir-common/azure-subscription/AZURE_SUBSCRIPTION_ID
-          WEB_APP_SUFFIX: op://EcAuth/ecauth-prod-app/web_app_suffix
+          WEB_APP_SUFFIX: op://EcAuth-production/ecauth-prod-app/web_app_suffix
 
       - name: Login to Azure
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -313,6 +339,21 @@ jobs:
           echo "Health check failed after 10 attempts (last: healthz=$health discovery=$discovery jwks=$jwks)"
           exit 1
 
+  notify-verify:
+    needs: deploy
+    if: |
+      always() &&
+      inputs.dry_run != true &&
+      (needs.deploy.result == 'success' ||
+       (inputs.action == 'verify-only' && needs.deploy.result == 'skipped'))
+    permissions: {}
+    uses: ./.github/workflows/notify_approval.yml
+    with:
+      job: verify
+      action: ${{ inputs.action }}
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
   verify:
     needs: deploy
     # verify-only のときは deploy が skipped になる。デプロイ直後の検証と、
@@ -344,27 +385,27 @@ jobs:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          MOCK_USER: op://EcAuth/mockidp-production/default_user_email
-          MOCK_PASS: op://EcAuth/mockidp-production/default_user_password
-          CLIENT_ID: op://EcAuth/ecauth-prod-app/client_id
-          CLIENT_SECRET: op://EcAuth/ecauth-prod-app/client_secret
-          MOCK_IDP_PROVIDER_NAME: op://EcAuth/ecauth-prod-mockidp/app_name
-          B2B_USER_SUBJECT: op://EcAuth/ecauth-prod-app/b2b_user_subject
-          B2B_REDIRECT_URI: op://EcAuth/ecauth-prod-app/b2b_redirect_uri
-          WEB_APP_SUFFIX: op://EcAuth/ecauth-prod-app/web_app_suffix
+          MOCK_USER: op://EcAuth-production/mockidp-production/default_user_email
+          MOCK_PASS: op://EcAuth-production/mockidp-production/default_user_password
+          CLIENT_ID: op://EcAuth-production/ecauth-prod-app/client_id
+          CLIENT_SECRET: op://EcAuth-production/ecauth-prod-app/client_secret
+          MOCK_IDP_PROVIDER_NAME: op://EcAuth-production/ecauth-prod-mockidp/app_name
+          B2B_USER_SUBJECT: op://EcAuth-production/ecauth-prod-app/b2b_user_subject
+          B2B_REDIRECT_URI: op://EcAuth-production/ecauth-prod-app/b2b_redirect_uri
+          WEB_APP_SUFFIX: op://EcAuth-production/ecauth-prod-app/web_app_suffix
           # B2C フェデレーション検証の redirect_uri。/v1/authorization が登録値と完全一致で
           # 検証する（EcAuthDocs#100）ため、Terraform が DEFAULT_ORGANIZATION_REDIRECT_URI として
           # 配線し OrganizationClientSeeder が client に登録するのと同じフィールドを渡す。
-          REDIRECT_URI: op://EcAuth/ecauth-prod-app/redirect_uri
+          REDIRECT_URI: op://EcAuth-production/ecauth-prod-app/redirect_uri
           # 申込スモーク（stg-accounts テナント）。本物の顧客が入る accounts テナントは使わない。
           # stg-accounts の管理コンソール Client は confidential（STG_ACCOUNTS_CLIENT_PUBLIC が
           # 設定されていない）ため、PKCE に加えて client_secret も要る。
-          STG_ACCOUNTS_CLIENT_ID: op://EcAuth/ecauth-prod-app/stg_accounts_client_id
-          STG_ACCOUNTS_CLIENT_SECRET: op://EcAuth/ecauth-prod-app/stg_accounts_client_secret
-          STG_ACCOUNTS_REDIRECT_URI: op://EcAuth/ecauth-prod-app/stg_accounts_redirect_uri
+          STG_ACCOUNTS_CLIENT_ID: op://EcAuth-web/ecauth-stg-preview-redirect-api/stg_accounts_client_id
+          STG_ACCOUNTS_CLIENT_SECRET: op://EcAuth-production/ecauth-prod-app/stg_accounts_client_secret
+          STG_ACCOUNTS_REDIRECT_URI: op://EcAuth-production/ecauth-prod-app/stg_accounts_redirect_uri
           # 確認メールの受信口（SendGrid Inbound Parse → Cloudflare Worker）。
           # 詳細は ecauth-infrastructure の CLAUDE.md「E2E 用メールボックス」。
-          E2E_MAILBOX_TOKEN: op://EcAuth/ecauth-e2e-mailbox/api_token
+          E2E_MAILBOX_TOKEN: op://EcAuth-production/ecauth-e2e-mailbox/api_token
 
       # デプロイ直後はコンテナ入れ替え中で最初のリクエストが 10〜25 秒かかり、signup smoke の
       # waitForURL（20 秒）がサーバー応答より先に切れる（EcAuth#530 / #531 の本番適用で 2 回連続）。
